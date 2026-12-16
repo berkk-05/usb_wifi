@@ -1,21 +1,25 @@
 # USB Wi-Fi
 
+[Türkçe](#türkçe) · [English](#english)
+
+## Türkçe
+
 Root gerektirmeden, USB Wi-Fi adaptörüyle Android telefonu internete bağlayan uygulama. Sürücü tamamen uygulamanın içinde, Android USB Host API üzerinden çalışır.
 
 **Desteklenen çip:** Ralink RT3572
 
-## Özellikler
+### Özellikler
 
 - Linux `rt2800usb` sürücüsünden uyarlanmış kullanıcı alanı sürücüsü
 - WPA2-Kişisel ve WPA2-Kurumsal (PEAP-MSCHAPv2)
 - DHCP ve VPN üzerinden telefona internet aktarımı
 - Kayıtlı ağlara otomatik bağlanma
 
-## Kurulum
+### Kurulum
 
 [Releases](../../releases) sayfasından son APK'yı indirip kur. Yeni sürümler eskisinin üstüne kurulur, ayarlar silinmez.
 
-## Kullanım
+### Kullanım
 
 1. Adaptörü OTG ile tak, USB iznini onayla.
 2. Listeden ağı seç, şifreyi gir, **Bağlan**.
@@ -28,11 +32,53 @@ Kurumsal ağlarda kullanıcı adı ve şifre istenir; sunucu sertifikası ilk ba
 - Play Store indirmeleri bekliyor → Play Store ayarlarında indirme tercihini "Herhangi bir ağ" yap.
 - Hata bildirirken uygulamadaki **Günlük** ekranının görüntüsünü [Issues](../../issues) kısmına ekle.
 
-## Sınırlamalar
+### Sınırlamalar
 
 - Şifresiz ağlar henüz desteklenmiyor.
 - 5 GHz deneysel.
 
-## Lisanslar
+### Lisanslar
 
 Sürücü mantığı Linux `rt2x00` sürücüsünden uyarlanmıştır. `rt2870.bin` Ralink'in firmware dosyasıdır ve [linux-firmware](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git) lisansıyla değiştirilmeden dağıtılır.
+
+---
+
+## English
+
+An Android app that connects the phone to the internet through a USB Wi-Fi adapter, without root. The driver runs entirely inside the app on top of the Android USB Host API.
+
+**Supported chip:** Ralink RT3572
+
+### Features
+
+- Userspace driver ported from the Linux `rt2800usb` driver
+- WPA2-Personal and WPA2-Enterprise (PEAP-MSCHAPv2)
+- DHCP, with internet passed to the phone through a VPN
+- Auto-connect to saved networks
+
+### Install
+
+Download the latest APK from [Releases](../../releases) and install it. New versions install over the old one and keep your settings.
+
+### Usage
+
+1. Plug in the adapter with an OTG cable and allow USB access.
+2. Pick a network, enter the password, tap **Bağlan** (Connect).
+3. Grant the **VPN permission** on first use; this is how internet reaches the phone.
+
+Enterprise networks ask for a username and password; the server certificate is pinned on first connection.
+
+**Trouble?**
+- Connected but no internet → grant the VPN permission and turn off any other VPN app.
+- Play Store downloads stuck on pending → set the download preference in Play Store settings to "Over any network".
+- When reporting a bug, attach a screenshot of the app's **Günlük** (Log) screen in [Issues](../../issues).
+
+### Limitations
+
+- Open (passwordless) networks are not supported yet.
+- 5 GHz is experimental.
+- The app interface is in Turkish.
+
+### Licenses
+
+The driver logic is adapted from the Linux `rt2x00` driver. `rt2870.bin` is Ralink firmware, redistributed unmodified under its [linux-firmware](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git) license.
