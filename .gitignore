@@ -22,3 +22,7 @@ kutu/*.stl
 
 # İmza anahtarı klasörü (asla repoya girmez)
 imza/
+
+# Telefona özel kutu dosyaları (repoda tutulmuyor)
+kutu/
+KUTU_OLCULERI.md
