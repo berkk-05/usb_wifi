@@ -19,3 +19,6 @@ keystore.properties
 
 # Büyük 3D çıktılar (kaynak model.py repoda)
 kutu/*.stl
+
+# İmza anahtarı klasörü (asla repoya girmez)
+imza/

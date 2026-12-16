@@ -69,10 +69,22 @@ object Ieee80211 {
         return h + body
     }
 
-    /** STA RSN IE: grup şifresi = router'ınki, ikili = CCMP, AKM = PSK. */
+    /** RSN IE'deki AKM türleri (00-0F-AC:x → x), ör. 1 = 802.1X (kurumsal), 2 = PSK. */
+    fun akmSuites(rsn: ByteArray): List<Int> = try {
+        var p = 6
+        val pc = (rsn[p].toInt() and 0xff) or ((rsn[p + 1].toInt() and 0xff) shl 8); p += 2 + pc * 4
+        val ac = (rsn[p].toInt() and 0xff) or ((rsn[p + 1].toInt() and 0xff) shl 8); p += 2
+        (0 until ac).map { rsn[p + it * 4 + 3].toInt() and 0xff }
+    } catch (e: Exception) { emptyList() }
+
+    /** Kullanılacak AKM: PSK varsa PSK, yoksa 802.1X. */
+    fun chooseAkm(apRsn: ByteArray): Int = akmSuites(apRsn).let { if (2 in it || 1 !in it) 2 else 1 }
+
+    /** STA RSN IE: grup şifresi = router'ınki, ikili = CCMP, AKM = PSK veya 802.1X. */
     fun rsnIe(apRsn: ByteArray): ByteArray {
         val group = if (apRsn.size >= 6) apRsn.copyOfRange(2, 6) else CCMP
-        return byteArrayOf(1, 0) + group + byteArrayOf(1, 0) + CCMP + byteArrayOf(1, 0) + AKM_PSK + byteArrayOf(0, 0)
+        val akm = if (chooseAkm(apRsn) == 1) AKM_8021X else AKM_PSK
+        return byteArrayOf(1, 0) + group + byteArrayOf(1, 0) + CCMP + byteArrayOf(1, 0) + akm + byteArrayOf(0, 0)
     }
 
     /** İstemci RSN öğesi (id + uzunluk dahil) — association isteği ve EAPOL 2/4 için aynı olmalı. */
@@ -121,6 +133,7 @@ object Ieee80211 {
 
     val CCMP = byteArrayOf(0x00, 0x0f, 0xac.toByte(), 0x04)
     val AKM_PSK = byteArrayOf(0x00, 0x0f, 0xac.toByte(), 0x02)
+    val AKM_8021X = byteArrayOf(0x00, 0x0f, 0xac.toByte(), 0x01)
 
     /** Deauthentication (subtype 12). */
     fun deauth(sa: ByteArray, bssid: ByteArray, reason: Int = 3): ByteArray =

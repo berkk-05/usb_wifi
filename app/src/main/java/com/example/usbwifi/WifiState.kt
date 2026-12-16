@@ -17,13 +17,16 @@ class ScanResult(val bssidStr: String) {
 
     val is5GHz get() = channel > 14
     val secured get() = rsn != null || wpa || privacy
+    /** WPA2-Enterprise (802.1X): kullanıcı adı + şifre ister */
+    val isEnterprise get() = rsn?.let { Ieee80211.chooseAkm(it) == 1 } ?: false
     val security get() = when {
+        isEnterprise -> "WPA2-Kurumsal"
         rsn != null -> "WPA2-Kişisel"
         wpa -> "WPA-Kişisel"
         privacy -> "WEP"
         else -> "Açık"
     }
-    /** Bu sürüm yalnızca WPA2-PSK (CCMP) ile bağlanabilir. */
+    /** WPA2-Kişisel (PSK) ve WPA2-Kurumsal (PEAP-MSCHAPv2) desteklenir. */
     val supported get() = rsn != null
 }
 

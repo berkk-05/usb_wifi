@@ -24,7 +24,9 @@ class SavedNetwork(
     var hidden: Boolean = false,
     var lastBssid: ByteArray? = null,
     var lastChannel: Int = 0,
-    var lastConnected: Long = 0
+    var lastConnected: Long = 0,
+    /** Kurumsal ağ (WPA2-Enterprise) ise kimlik bilgileri; pmk bu durumda boştur */
+    var eap: EapCredentials? = null
 )
 
 object NetworkStore {
@@ -63,11 +65,18 @@ object NetworkStore {
                     val c = Cipher.getInstance("AES/GCM/NoPadding")
                     c.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, unb64(o.getString("iv"))))
                     val pmk = c.doFinal(unb64(o.getString("pmk")))
+                    val eap = o.optJSONObject("eap")?.let { e ->
+                        val c2 = Cipher.getInstance("AES/GCM/NoPadding")
+                        c2.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, unb64(e.getString("iv"))))
+                        EapCredentials(e.getString("identity"), String(c2.doFinal(unb64(e.getString("pw"))), Charsets.UTF_8),
+                            e.optString("anon", ""), e.optString("pin", "").takeIf { it.isNotEmpty() },
+                            e.optBoolean("pinCert", true))
+                    }
                     list += SavedNetwork(
                         o.getString("ssid"), pmk,
                         o.optBoolean("auto", true), o.optBoolean("authFailed", false), o.optBoolean("hidden", false),
                         o.optString("bssid", "").takeIf { it.isNotEmpty() }?.let { unb64(it) },
-                        o.optInt("channel", 0), o.optLong("lastConnected", 0))
+                        o.optInt("channel", 0), o.optLong("lastConnected", 0), eap)
                 } catch (e: Exception) {
                     // Anahtar çözülemedi (ör. Keystore sıfırlandı): bu kaydı atla
                 }
@@ -85,6 +94,14 @@ object NetworkStore {
             val c = Cipher.getInstance("AES/GCM/NoPadding")
             c.init(Cipher.ENCRYPT_MODE, key)
             val enc = c.doFinal(n.pmk)
+            val eapJson = n.eap?.let { e ->
+                val c2 = Cipher.getInstance("AES/GCM/NoPadding")
+                c2.init(Cipher.ENCRYPT_MODE, key)
+                val pw = c2.doFinal(e.password.toByteArray(Charsets.UTF_8))
+                JSONObject().put("identity", e.identity).put("anon", e.anonIdentity)
+                    .put("pw", b64(pw)).put("iv", b64(c2.iv))
+                    .put("pin", e.certPin ?: "").put("pinCert", e.pinCert)
+            }
             arr.put(JSONObject()
                 .put("ssid", n.ssid)
                 .put("pmk", b64(enc))
@@ -94,7 +111,8 @@ object NetworkStore {
                 .put("hidden", n.hidden)
                 .put("bssid", n.lastBssid?.let { b64(it) } ?: "")
                 .put("channel", n.lastChannel)
-                .put("lastConnected", n.lastConnected))
+                .put("lastConnected", n.lastConnected)
+                .apply { if (eapJson != null) put("eap", eapJson) })
         }
         ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString("networks", arr.toString()).apply()
         cache = list.toMutableList()

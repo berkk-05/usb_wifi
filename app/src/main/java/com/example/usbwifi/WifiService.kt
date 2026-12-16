@@ -70,6 +70,7 @@ class WifiService : VpnService() {
     /** Bağlı olunan / yeniden bağlanılacak ağ. */
     @Volatile private var target: ScanResult? = null
     @Volatile private var targetPmk: ByteArray? = null
+    @Volatile private var targetEap: EapCredentials? = null
     @Volatile private var reconnectAttempts = 0
     @Volatile private var detachedAt = 0L
     @Volatile private var noAdapterSince = 0L
@@ -287,14 +288,31 @@ class WifiService : VpnService() {
         val gen = opGen
         ctl.post {
             if (gen != opGen) return@post
+            val saved = NetworkStore.get(this, r.ssid)
             val pmk = if (password != null) {
                 set(Status.CONNECTING, r.ssid)
                 Wpa2.pmk(password, r.ssid)
             } else {
-                NetworkStore.get(this, r.ssid)?.pmk ?: run { log("Kayıt bulunamadı: ${r.ssid}"); return@post }
+                saved?.pmk ?: run { log("Kayıt bulunamadı: ${r.ssid}"); return@post }
             }
             userDisconnected = null
-            doConnect(r, pmk, isNew = password != null, autoReconnect = autoReconnect, gen = gen)
+            doConnect(r, pmk, isNew = password != null, autoReconnect = autoReconnect, gen = gen,
+                eap = if (password == null) saved?.eap else null)
+        }
+    }
+
+    /** Kurumsal (WPA2-Enterprise, PEAP-MSCHAPv2) ağa bağlan. */
+    fun connectEnterprise(r: ScanResult, cred: EapCredentials, autoReconnect: Boolean = true, resetPin: Boolean = false) {
+        opGen++
+        val gen = opGen
+        ctl.post {
+            if (gen != opGen) return@post
+            set(Status.CONNECTING, r.ssid)
+            userDisconnected = null
+            // Aynı ağ için daha önce kaydedilmiş sertifika parmak izi korunur
+            if (cred.certPin == null && !resetPin) cred.certPin = NetworkStore.get(this, r.ssid)?.eap?.certPin
+            if (resetPin) log("Sunucu sertifikası kaydı sıfırlandı; yeni sertifika kaydedilecek")
+            doConnect(r, ByteArray(0), isNew = true, autoReconnect = autoReconnect, gen = gen, eap = cred)
         }
     }
 
@@ -519,17 +537,18 @@ class WifiService : VpnService() {
             ?: return
         val n = saved.first { it.ssid == best.ssid }
         log("Otomatik bağlanılıyor: ${best.ssid}")
-        doConnect(best, n.pmk, isNew = false, autoReconnect = n.autoConnect, gen = opGen)
+        doConnect(best, n.pmk, isNew = false, autoReconnect = n.autoConnect, gen = opGen, eap = n.eap)
     }
 
     private fun endCurrent() {
         WifiLink.endSession()
         target = null
         targetPmk = null
+        targetEap = null
     }
 
     private fun doConnect(r: ScanResult, pmk: ByteArray, isNew: Boolean, autoReconnect: Boolean,
-                          gen: Int, hidden: Boolean = false) {
+                          gen: Int, hidden: Boolean = false, eap: EapCredentials? = null) {
         val a = adapter ?: run {
             WifiState.errors[r.ssid] = "Adaptör hazır değil"; set(Status.NO_ADAPTER, null); return
         }
@@ -538,7 +557,11 @@ class WifiService : VpnService() {
         set(Status.CONNECTING, r.ssid)
         val c = Connector(this) { gen != opGen }
         try {
-            val j = c.join(a.radio, r, pmk)
+            val j = c.join(a.radio, r, pmk, eap)
+            if (eap != null && eap.pinCert && eap.certPin == null && j.eapCertPin != null) {
+                eap.certPin = j.eapCertPin
+                log("Sunucu sertifikası bu ağ için kaydedildi")
+            }
             set(Status.OBTAINING_IP, r.ssid)
             val d = c.dhcp(a.radio, r.bssid, r.channel)
             val session = WifiLink.Session(a.radio, a.radio.mac, r.bssid, j.ptk, r.ssid, r.channel,
@@ -548,17 +571,19 @@ class WifiService : VpnService() {
             WifiLink.attach(session)
             target = r
             targetPmk = pmk
+            targetEap = eap
             reconnectAttempts = 0
             detachedAt = 0
             // Kaydet / güncelle
             val existing = NetworkStore.get(this, r.ssid)
             if (isNew || existing == null) {
                 NetworkStore.put(this, SavedNetwork(r.ssid, pmk, autoConnect = autoReconnect, hidden = hidden,
-                    lastBssid = r.bssid, lastChannel = r.channel, lastConnected = System.currentTimeMillis()))
+                    lastBssid = r.bssid, lastChannel = r.channel, lastConnected = System.currentTimeMillis(), eap = eap))
             } else {
                 NetworkStore.update(this, r.ssid) {
                     it.authFailed = false; it.lastBssid = r.bssid; it.lastChannel = r.channel
                     it.lastConnected = System.currentTimeMillis()
+                    if (eap != null) it.eap = eap
                 }
             }
             establishVpn()
@@ -569,7 +594,7 @@ class WifiService : VpnService() {
             when (e.kind) {
                 JoinException.Kind.CANCELLED -> {}
                 JoinException.Kind.WRONG_PASSWORD -> {
-                    WifiState.errors[r.ssid] = "Kimlik doğrulama sorunu"
+                    WifiState.errors[r.ssid] = if (eap != null) "Kullanıcı adı veya şifre yanlış" else "Kimlik doğrulama sorunu"
                     if (!isNew) NetworkStore.update(this, r.ssid) { it.authFailed = true }
                 }
                 JoinException.Kind.NO_IP -> WifiState.errors[r.ssid] = "IP adresi alınamadı"
@@ -651,7 +676,7 @@ class WifiService : VpnService() {
         reconnectAttempts++
         val c = Connector(this) { false }
         try {
-            val j = c.join(a.radio, t, pmk)
+            val j = c.join(a.radio, t, pmk, targetEap)
             val d = c.dhcp(a.radio, t.bssid, t.channel)
             WifiLink.allowBlockAck = NetworkStore.flag(this, NetworkStore.OPT_BLOCKACK)
             WifiLink.attach(WifiLink.Session(a.radio, a.radio.mac, t.bssid, j.ptk, t.ssid, t.channel,

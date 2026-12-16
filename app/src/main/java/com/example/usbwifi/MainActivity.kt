@@ -355,14 +355,19 @@ class MainActivity : Activity() {
     private fun onNetworkTap(n: ScanResult) {
         if (!n.supported) {
             AlertDialog.Builder(this).setTitle(n.ssid)
-                .setMessage(if (n.secured) "Bu ağın güvenlik türü (${n.security}) henüz desteklenmiyor. Yalnızca WPA2-Kişisel ağlar desteklenir."
+                .setMessage(if (n.secured) "Bu ağın güvenlik türü (${n.security}) henüz desteklenmiyor. WPA2-Kişisel ve WPA2-Kurumsal (PEAP) ağlar desteklenir."
                     else "Açık (şifresiz) ağlar henüz desteklenmiyor.")
                 .setPositiveButton("Tamam", null).show()
             return
         }
         val sv = NetworkStore.get(this, n.ssid)
-        if (sv != null && !sv.authFailed && WifiState.errors[n.ssid] != "Kimlik doğrulama sorunu") {
+        val err = WifiState.errors[n.ssid]
+        val authErr = err == "Kimlik doğrulama sorunu" || err == "Kullanıcı adı veya şifre yanlış" ||
+            (err?.contains("sertifika") == true)
+        if (sv != null && !sv.authFailed && !authErr && (!n.isEnterprise || sv.eap != null)) {
             service?.connect(n, null)
+        } else if (n.isEnterprise) {
+            showEnterprise(n)
         } else {
             showPassword(n)
         }
@@ -375,7 +380,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle(n.ssid).setItems(items) { _, which ->
             when (which) {
                 0 -> service?.connect(n, null)
-                1 -> showPassword(n)
+                1 -> if (n.isEnterprise) showEnterprise(n) else showPassword(n)
                 2 -> service?.setAutoReconnect(n.ssid, !sv.autoConnect)
                 3 -> confirmForget(n.ssid)
             }
@@ -419,6 +424,71 @@ class MainActivity : Activity() {
                 } else {
                     WifiState.errors.remove(n.ssid)
                     service?.connect(n, p, auto.isChecked)
+                }
+            }
+            .setNegativeButton("İptal", null)
+            .show()
+    }
+
+    /** Kurumsal ağ (WPA2-Enterprise): EAP yöntemi PEAP, aşama 2 MSCHAPv2. */
+    private fun showEnterprise(n: ScanResult) {
+        val old = NetworkStore.get(this, n.ssid)?.eap
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(8), dp(24), 0) }
+        val err = WifiState.errors[n.ssid]
+        err?.let { e ->
+            box.addView(TextView(this).apply { text = e; setTextColor(RED); textSize = 13f; setPadding(0, 0, 0, dp(8)) })
+        }
+        fun label(t: String) = TextView(this).apply { text = t; textSize = 12f; setTextColor(SUB); setPadding(0, dp(8), 0, 0) }
+        box.addView(label("Kimlik (kullanıcı adı)"))
+        val user = EditText(this).apply {
+            hint = "ör. ogrenci_no veya ad@okul.edu.tr"; setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            setText(old?.identity ?: "")
+        }
+        box.addView(user)
+        box.addView(label("Şifre"))
+        val pass = passwordField(if (old != null) "Kayıtlı şifre için boş bırak" else "Şifre")
+        box.addView(pass)
+        val show = CheckBox(this).apply { text = "Şifreyi göster" }
+        show.setOnCheckedChangeListener { _, on ->
+            pass.inputType = InputType.TYPE_CLASS_TEXT or
+                if (on) InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD else InputType.TYPE_TEXT_VARIATION_PASSWORD
+            pass.setSelection(pass.text.length)
+        }
+        box.addView(show)
+        box.addView(label("Anonim kimlik (isteğe bağlı)"))
+        val anon = EditText(this).apply {
+            hint = "boş bırakılabilir, ör. anonymous@okul.edu.tr"; setSingleLine(true)
+            setText(old?.anonIdentity ?: "")
+        }
+        box.addView(anon)
+        val pin = CheckBox(this).apply {
+            text = "Sunucu sertifikasını hatırla ve doğrula (önerilir)"; isChecked = old?.pinCert ?: true
+        }
+        box.addView(pin)
+        val certChanged = err?.contains("sertifika") == true
+        val accept = CheckBox(this).apply { text = "Yeni sunucu sertifikasını kabul et"; isChecked = false }
+        if (certChanged) box.addView(accept)
+        val auto = CheckBox(this).apply { text = "Otomatik yeniden bağlan"; isChecked = true }
+        box.addView(auto)
+        box.addView(TextView(this).apply {
+            text = "Güvenlik: WPA2-Kurumsal · EAP: PEAP · Aşama 2: MSCHAPv2 · ${if (n.is5GHz) "5 GHz" else "2.4 GHz"}\n" +
+                "Sertifika ilk bağlantıda kaydedilir; sonra değişirse bağlanılmaz (sahte ağa karşı koruma)."
+            textSize = 12f; setTextColor(SUB); setPadding(0, dp(8), 0, 0)
+        })
+        AlertDialog.Builder(this)
+            .setTitle(n.ssid)
+            .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Bağlan") { _, _ ->
+                val u = user.text.toString().trim()
+                val p = pass.text.toString().ifEmpty { old?.password ?: "" }
+                if (u.isEmpty() || p.isEmpty()) {
+                    WifiState.errors[n.ssid] = "Kullanıcı adı ve şifre gerekli"
+                    WifiState.changed()
+                } else {
+                    WifiState.errors.remove(n.ssid)
+                    val cred = EapCredentials(u, p, anon.text.toString().trim(), null, pin.isChecked)
+                    service?.connectEnterprise(n, cred, auto.isChecked, resetPin = certChanged && accept.isChecked)
                 }
             }
             .setNegativeButton("İptal", null)

@@ -140,7 +140,8 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
 
     // ---------------- Bağlanma ----------------
 
-    class JoinResult(val ptk: Wpa2.Ptk, val ht: Boolean, val sgi: Boolean, val streams: Int)
+    class JoinResult(val ptk: Wpa2.Ptk, val ht: Boolean, val sgi: Boolean, val streams: Int,
+                     val eapCertPin: String? = null)
     class DhcpResult(val ip: ByteArray, val mask: ByteArray, val gateway: ByteArray,
                      val gatewayMac: ByteArray, val dns: List<ByteArray>)
 
@@ -166,11 +167,69 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
         return null
     }
 
-    /** Authentication + association + WPA2 4'lü el sıkışma + anahtarları donanıma yükleme. */
-    fun join(radio: Rt3572, t: ScanResult, pmk: ByteArray): JoinResult {
+    /**
+     * Kurumsal ağ: 802.1X / PEAP-MSCHAPv2 ile kimlik doğrulama. Başarılıysa PMK (MSK'nın ilk 32 baytı)
+     * ve bu sırada gelmiş EAPOL-Key çerçevelerini döndürür.
+     */
+    private fun eapAuthenticate(radio: Rt3572, me: ByteArray, bssid: ByteArray, channel: Int,
+                                cred: EapCredentials): Triple<ByteArray, List<ByteArray>, String?> {
+        val peap = PeapClient(cred, { log(it) }) { e ->
+            android.net.ssl.SSLEngines.exportKeyingMaterial(e, "client EAP encryption", null, 64)
+        }
+        val pending = ArrayList<ByteArray>()
+        fun sendEapol(type: Int, body: ByteArray) {
+            val e = byteArrayOf(1, type.toByte(), (body.size ushr 8).toByte(), body.size.toByte()) + body
+            radio.transmit(Wpa2.eapolDataFrame(me, bssid, e, channel), ack = true, pid = 0)
+        }
+        log("  802.1X kimlik doğrulama (PEAP-MSCHAPv2)…")
+        sendEapol(1, ByteArray(0))                       // EAPOL-Start
+        var lastRx = System.currentTimeMillis()
+        var starts = 1
+        val t0 = lastRx
+        while (!peap.done) {
+            if (isCancelled()) throw JoinException(JoinException.Kind.CANCELLED, "İptal edildi")
+            val now = System.currentTimeMillis()
+            if (now - t0 > 30_000 || now - lastRx > 8_000)
+                throw JoinException(JoinException.Kind.TIMEOUT, "Kimlik doğrulama sunucusu cevap vermedi")
+            if (now - lastRx > 2_500 && starts < 3 && !peapStarted(peap)) { sendEapol(1, ByteArray(0)); starts++; lastRx = now }
+            for (f in radio.receive(50)) {
+                val d = f.data
+                if (isDeauthFor(d, me, bssid))
+                    throw JoinException(JoinException.Kind.REJECTED, "Router bağlantıyı kesti (${le16(d, 24)})")
+                val e = Wpa2.extractEapol(d, me) ?: continue
+                if (e.size < 4) continue
+                when (e[1].toInt()) {
+                    0 -> {
+                        val len = minOf(((e[2].toInt() and 0xff) shl 8) or (e[3].toInt() and 0xff), e.size - 4)
+                        lastRx = System.currentTimeMillis()
+                        val resp = try { peap.handle(e.copyOfRange(4, 4 + len)) } catch (x: EapAuthException) {
+                            radio.transmit(Ieee80211.deauth(me, bssid), ack = true, pid = 0)
+                            throw JoinException(if (x.wrongPassword) JoinException.Kind.WRONG_PASSWORD
+                                                else JoinException.Kind.REJECTED, x.message ?: "Kimlik doğrulama başarısız")
+                        }
+                        if (resp != null) sendEapol(0, resp)
+                    }
+                    3 -> pending += e                     // EAP-Success'ten hemen sonra gelen 1/4
+                }
+            }
+        }
+        val msk = peap.msk!!
+        return Triple(msk.copyOf(32), pending, peap.serverCertSha256)
+    }
+
+    private fun peapStarted(p: PeapClient) = p.serverCertSha256 != null
+
+    /** Authentication + association + (kurumsalda 802.1X) + WPA2 4'lü el sıkışma + anahtarları donanıma yükleme. */
+    fun join(radio: Rt3572, t: ScanResult, pmkIn: ByteArray, eap: EapCredentials? = null): JoinResult {
         val me = radio.mac
         val bssid = t.bssid
         val rsn = t.rsn ?: throw JoinException(JoinException.Kind.REJECTED, "Desteklenmeyen güvenlik")
+        if (t.isEnterprise && eap == null) throw JoinException(JoinException.Kind.WRONG_PASSWORD, "Kurumsal ağ: kullanıcı adı gerekli")
+        if (rsn.size >= 2) {   // yönetim çerçevesi koruması zorunluysa (MFP) bağlanamayız
+            val caps = rsn.copyOfRange(rsn.size - 2, rsn.size)
+            if (Ieee80211.akmSuites(rsn).isNotEmpty() && (caps[0].toInt() and 0x40) != 0)
+                log("  Uyarı: router yönetim çerçevesi koruması (802.11w) istiyor olabilir")
+        }
         log("— Bağlanılıyor: \"${t.ssid}\" kanal ${t.channel} (${Ieee80211.describeRsn(rsn)}) —")
         radio.setChannel(t.channel)
         radio.receive(5)
@@ -207,6 +266,15 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
         radio.setBssid(bssid)
         radio.addStation(bssid, radio.apWcid)
 
+        // 2b) Kurumsal ağ: önce 802.1X ile PMK elde edilir
+        var pmk = pmkIn
+        var pending: List<ByteArray> = emptyList()
+        var certPin: String? = null
+        if (eap != null) {
+            val (k, p, pin) = eapAuthenticate(radio, me, bssid, t.channel, eap)
+            pmk = k; pending = p; certPin = pin
+        }
+
         // 3) 4'lü el sıkışma
         val snonce = ByteArray(32).also { SecureRandom().nextBytes(it) }
         val staRsn = Ieee80211.staRsnElement(rsn)
@@ -214,15 +282,22 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
         var msg1: Wpa2.KeyFrame? = null
         var msg3: Wpa2.KeyFrame? = null
         val t0 = System.currentTimeMillis()
+        val queued = ArrayDeque(pending)
         while (msg3 == null && System.currentTimeMillis() - t0 < 6000) {
             if (isCancelled()) throw JoinException(JoinException.Kind.CANCELLED, "İptal edildi")
-            for (f in radio.receive(50)) {
-                val d = f.data
-                if (isDeauthFor(d, me, bssid)) {
-                    if (msg1 != null) throw JoinException(JoinException.Kind.WRONG_PASSWORD, "Şifre yanlış olabilir")
-                    throw JoinException(JoinException.Kind.REJECTED, "Router bağlantıyı kesti (${le16(d, 24)})")
+            val batch: List<ByteArray?> = if (queued.isNotEmpty()) listOf(null) else radio.receive(50).map { it.data }
+            for (d0 in batch) {
+                val k: Wpa2.KeyFrame
+                if (d0 == null) {
+                    k = Wpa2.KeyFrame.parse(queued.removeFirst()) ?: continue
+                } else {
+                    val d = d0
+                    if (isDeauthFor(d, me, bssid)) {
+                        if (msg1 != null && eap == null) throw JoinException(JoinException.Kind.WRONG_PASSWORD, "Şifre yanlış olabilir")
+                        throw JoinException(JoinException.Kind.REJECTED, "Router bağlantıyı kesti (${le16(d, 24)})")
+                    }
+                    k = Wpa2.extractEapol(d, me)?.let { Wpa2.KeyFrame.parse(it) } ?: continue
                 }
-                val k = Wpa2.extractEapol(d, me)?.let { Wpa2.KeyFrame.parse(it) } ?: continue
                 if (k.isPairwise && k.hasAck && !k.hasMic) {
                     msg1 = k
                     ptk = Wpa2.ptk(pmk, bssid, me, k.nonce, snonce)
@@ -235,12 +310,14 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
         }
         if (msg3 == null) {
             radio.transmit(Ieee80211.deauth(me, bssid), ack = true, pid = 0)
+            if (msg1 != null && eap != null) throw JoinException(JoinException.Kind.REJECTED, "Anahtar el sıkışması tamamlanamadı")
             if (msg1 != null) throw JoinException(JoinException.Kind.WRONG_PASSWORD, "Şifre yanlış")
             throw JoinException(JoinException.Kind.TIMEOUT, "Router el sıkışmayı başlatmadı")
         }
         val p = ptk!!
         if (!msg3.verifyMic(p.kck)) {
             radio.transmit(Ieee80211.deauth(me, bssid), ack = true, pid = 0)
+            if (eap != null) throw JoinException(JoinException.Kind.REJECTED, "Anahtar doğrulanamadı (MSK uyuşmuyor)")
             throw JoinException(JoinException.Kind.WRONG_PASSWORD, "Şifre yanlış")
         }
         var gtk: Pair<Int, ByteArray>? = null
@@ -265,7 +342,7 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
                 }
             }
         }
-        return JoinResult(p, htOn, sgi, streams)
+        return JoinResult(p, htOn, sgi, streams, certPin)
     }
 
     // ---------------- DHCP + ARP ----------------
