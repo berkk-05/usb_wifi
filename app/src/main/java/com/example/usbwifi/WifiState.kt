@@ -1,0 +1,81 @@
+package com.example.usbwifi
+
+import java.util.concurrent.CopyOnWriteArrayList
+
+/** Taramada görülen bir erişim noktası (BSSID). */
+class ScanResult(val bssidStr: String) {
+    val bssid: ByteArray = Ieee80211.parseMac(bssidStr)
+    var ssid = ""
+    var channel = 0
+    var rssi = -128
+    var rsn: ByteArray? = null
+    var wpa = false
+    var privacy = false
+    var htCap: ByteArray? = null
+    var wmm = false
+    var lastSeen = 0L
+
+    val is5GHz get() = channel > 14
+    val secured get() = rsn != null || wpa || privacy
+    val security get() = when {
+        rsn != null -> "WPA2-Kişisel"
+        wpa -> "WPA-Kişisel"
+        privacy -> "WEP"
+        else -> "Açık"
+    }
+    /** Bu sürüm yalnızca WPA2-PSK (CCMP) ile bağlanabilir. */
+    val supported get() = rsn != null
+}
+
+/** Servis ile ekran arasında paylaşılan durum. */
+object WifiState {
+
+    enum class Status { NO_ADAPTER, OFF, STARTING, IDLE, CONNECTING, OBTAINING_IP, CONNECTED, RECONNECTING }
+
+    @Volatile var status = Status.NO_ADAPTER
+    /** Bağlanılan / bağlanılmaya çalışılan ağın adı */
+    @Volatile var currentSsid: String? = null
+    /** Son hata (ağ adı → mesaj), örn. "Kimlik doğrulama sorunu" */
+    val errors = java.util.concurrent.ConcurrentHashMap<String, String>()
+    /** Adaptörün MAC adresi */
+    @Volatile var mac: String? = null
+    /** Son tarama sonuçları (BSSID → sonuç) */
+    val scan = java.util.concurrent.ConcurrentHashMap<String, ScanResult>()
+    @Volatile var scanning = false
+    @Volatile var vpnPermissionNeeded = false
+    /** VPN'in sisteme bildirdiği alt ağın açıklaması, örn. "Otomatik (alt ağ yok)" */
+    @Volatile var vpnSourceInfo = "Otomatik"
+    /** Telefonda şu an görünen mobil veri / dahili Wi-Fi ağları var mı */
+    @Volatile var cellularAvailable = false
+    @Volatile var builtinWifiAvailable = false
+
+    private val listeners = CopyOnWriteArrayList<() -> Unit>()
+    private val logLines = ArrayDeque<String>()
+
+    fun addListener(l: () -> Unit) { listeners += l }
+    fun removeListener(l: () -> Unit) { listeners -= l }
+    fun changed() { listeners.forEach { try { it() } catch (_: Exception) {} } }
+
+    fun set(s: Status, ssid: String? = currentSsid) {
+        status = s
+        currentSsid = ssid
+        changed()
+    }
+
+    @Synchronized fun log(s: String) {
+        android.util.Log.d("UsbWifi", s)
+        logLines.addLast(s)
+        while (logLines.size > 400) logLines.removeFirst()
+    }
+
+    @Synchronized fun logText(): String = logLines.joinToString("\n")
+
+    /** Aynı ağ adı için en güçlü BSSID'ler; görünürlük süresi dolanları atar. */
+    fun networksBySsid(maxAgeMs: Long = 90_000): List<ScanResult> {
+        val now = System.currentTimeMillis()
+        return scan.values.filter { it.ssid.isNotEmpty() && now - it.lastSeen < maxAgeMs }
+            .groupBy { it.ssid }
+            .map { (_, v) -> v.maxByOrNull { it.rssi }!! }
+            .sortedByDescending { it.rssi }
+    }
+}

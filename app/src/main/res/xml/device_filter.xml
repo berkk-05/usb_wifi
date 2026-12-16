@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Linksys WUSB600N v2 (Ralink RT3572): 0x1737 = 5943, 0x0079 = 121 -->
+    <usb-device vendor-id="5943" product-id="121" />
+</resources>

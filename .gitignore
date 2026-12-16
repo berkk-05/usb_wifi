@@ -1,0 +1,21 @@
+# Android Studio / Gradle
+*.iml
+.gradle/
+.kotlin/
+.idea/
+/build
+/app/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+.DS_Store
+
+# İmza anahtarları ve gizli dosyalar asla repoya girmesin
+*.jks
+*.keystore
+keystore.properties
+*.p12
+
+# Büyük 3D çıktılar (kaynak model.py repoda)
+kutu/*.stl
