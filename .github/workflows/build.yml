@@ -41,7 +41,7 @@ jobs:
         env:
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
-          SIGNING_KEY_ALIAS: usbwifi
+          SIGNING_KEY_ALIAS: androiddebugkey   # telefondaki uygulamayla aynı anahtar
           VERSION_CODE: ${{ github.run_number }}
           VERSION_NAME: 1.${{ github.run_number }}
         run: |
