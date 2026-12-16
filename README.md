@@ -17,7 +17,7 @@ Root gerektirmeden, USB Wi-Fi adaptörüyle Android telefonu internete bağlayan
 
 ### Kurulum
 
-[Releases](../../releases) sayfasından son APK'yı indirip kur. Yeni sürümler eskisinin üstüne kurulur, ayarlar silinmez.
+[Releases](../../releases) sayfasından son APK'yı indirip kur. Yeni sürümler eskisinin üstüne kurulur, ayarlar silinmez. Uygulama geliştirilmeye devam ediyor; güncellemeler Releases sayfasında yayınlanır.
 
 ### Kullanım
 
@@ -58,7 +58,7 @@ An Android app that connects the phone to the internet through a USB Wi-Fi adapt
 
 ### Install
 
-Download the latest APK from [Releases](../../releases) and install it. New versions install over the old one and keep your settings.
+Download the latest APK from [Releases](../../releases) and install it. New versions install over the old one and keep your settings. The app is under active development; updates are published on the Releases page.
 
 ### Usage
 
