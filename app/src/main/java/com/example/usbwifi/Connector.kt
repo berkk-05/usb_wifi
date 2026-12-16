@@ -175,6 +175,7 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
                                 cred: EapCredentials): Triple<ByteArray, List<ByteArray>, String?> {
         val peap = PeapClient(cred, { log(it) }) { e ->
             android.net.ssl.SSLEngines.exportKeyingMaterial(e, "client EAP encryption", null, 64)
+                ?: throw EapAuthException(false, "TLS anahtarı alınamadı (bu Android sürümü desteklemiyor)")
         }
         val pending = ArrayList<ByteArray>()
         fun sendEapol(type: Int, body: ByteArray) {

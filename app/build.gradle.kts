@@ -15,7 +15,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.berk.usbwifi"
+        applicationId = "com.example.usbwifi"   // telefondaki uygulamayla aynı: üstüne güncelleme olarak kurulur
         minSdk = 26
         targetSdk = 36
         // Her GitHub derlemesinde artar (çalışma numarası); yerelde 1
