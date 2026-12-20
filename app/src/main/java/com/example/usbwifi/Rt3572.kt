@@ -1229,9 +1229,7 @@ class Rt3572(
 
     class RxFrame(val data: ByteArray, val rssi: Int, val crcError: Boolean,
                   val decrypted: Boolean = false, val cipherError: Int = 0,
-                  val phyMode: Int = 0, val mcs: Int = 0, val shortGi: Boolean = false,
-                  /** Anten zinciri başına sinyal (dBm, -128 = yok) */
-                  val chainRssi: IntArray = IntArray(0))
+                  val phyMode: Int = 0, val mcs: Int = 0, val shortGi: Boolean = false)
 
     private val rxBuf = ByteArray(16384)
 
@@ -1266,8 +1264,7 @@ class Rt3572(
             }
             out.add(RxFrame(frame, agcToRssi(w2), crcErr,
                 gf(rxd, RXD_W0_DECRYPTED) != 0, gf(rxd, RXD_W0_CIPHER_ERROR),
-                gf(w1, RXWI_W1_PHYMODE), gf(w1, RXWI_W1_MCS), gf(w1, RXWI_W1_SHORT_GI) != 0,
-                chainRssi(w2)))
+                gf(w1, RXWI_W1_PHYMODE), gf(w1, RXWI_W1_MCS), gf(w1, RXWI_W1_SHORT_GI) != 0))
             // Sonraki çerçeve 4 bayt hizalı
             pos += 4 + pktLen + 4
             pos = (pos + 3) and 3.inv()
@@ -1287,10 +1284,7 @@ class Rt3572(
         return len
     }
 
-    private fun agcToRssi(w2: Int): Int = chainRssi(w2).maxOrNull() ?: -128
-
-    /** Her alıcı zincirinin ayrı sinyal gücü (anten karşılaştırması için). */
-    private fun chainRssi(w2: Int): IntArray {
+    private fun agcToRssi(w2: Int): Int {
         val r0 = gf(w2, RXWI_W2_RSSI0).toByte().toInt()
         val r1 = gf(w2, RXWI_W2_RSSI1).toByte().toInt()
         val r2 = gf(w2, RXWI_W2_RSSI2).toByte().toInt()
@@ -1306,7 +1300,7 @@ class Rt3572(
         }
         val base = -12
         fun conv(r: Int, o: Int) = if (r != 0) (base - o - lnaGain - r).toByte().toInt() else -128
-        return intArrayOf(conv(r0, o0), conv(r1, o1), conv(r2, o2)).copyOf(maxOf(1, rxChainHw))
+        return maxOf(conv(r0, o0), conv(r1, o1), conv(r2, o2))
     }
 
     private fun le32(b: ByteArray, o: Int): Int =
