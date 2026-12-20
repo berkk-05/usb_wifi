@@ -243,7 +243,7 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
         if (authStatus != 0) throw JoinException(JoinException.Kind.REJECTED, "Kimlik doğrulama reddedildi ($authStatus)")
 
         // 2) Association (router 802.11n + WMM destekliyorsa HT olarak)
-        val wantHt = t.htCap != null && t.wmm && NetworkStore.flag(ctx, NetworkStore.OPT_HT)
+        val wantHt = t.htCap != null && t.wmm && NetworkStore.htFor(ctx, t.ssid)
         val assoc = sendAndWait(radio, Ieee80211.assocRequest(me, bssid, t.ssid, t.channel, rsn, wantHt, wantHt), 4, 300) {
             isMgmtFrom(it, 1, me, bssid)
         } ?: throw JoinException(JoinException.Kind.TIMEOUT, "İlişkilendirme cevabı gelmedi")

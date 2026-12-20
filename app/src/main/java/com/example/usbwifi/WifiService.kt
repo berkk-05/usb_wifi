@@ -19,6 +19,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.PowerManager
 import com.example.usbwifi.WifiState.Status
 
 /**
@@ -75,6 +76,10 @@ class WifiService : VpnService() {
     @Volatile private var detachedAt = 0L
     @Volatile private var noAdapterSince = 0L
     @Volatile private var lastTraffic = 0L
+    // Ekran kapalı tasarruf modu
+    private var screenOffSince = 0L
+    // Router cevap vermediğinde adaptörü yeniden başlatma (söküp takmanın yazılım karşılığı)
+    private var lastAdapterReset = 0L
 
     // ---- VPN alt ağı (uygulamalara bildirilen bağlantı türü) ----
     private var cm: ConnectivityManager? = null
@@ -261,6 +266,12 @@ class WifiService : VpnService() {
     fun requestScan() = ctl.post { scanNow(force = true) }
 
     /** Mevcut ağa yeniden bağlanır (ayar değişikliği sonrası). */
+    /** 802.11n ağa özel ayarı (0 genel, 1 açık, 2 kapalı); bu ağa bağlıysak yeniden bağlanır. */
+    fun setHtMode(ssid: String, mode: Int) {
+        NetworkStore.update(this, ssid) { it.htMode = mode }
+        if (WifiState.status == Status.CONNECTED && WifiState.currentSsid == ssid) reconnectNow()
+    }
+
     fun reconnectNow() {
         val t = target ?: return
         connect(t, null)
@@ -449,6 +460,7 @@ class WifiService : VpnService() {
                     return
                 }
                 if (adapter == null && WifiState.status != Status.OFF) ensureAdapter()
+                updatePowerSave(now)
                 when (WifiState.status) {
                     Status.IDLE -> {
                         val interval = if (uiVisible > 0) 10_000 else 30_000
@@ -473,6 +485,37 @@ class WifiService : VpnService() {
             }
             ctl.postDelayed(this, 2000)
         }
+    }
+
+    /**
+     * Ekran 30 sn'den uzun süredir kapalıysa adaptörü tasarruf moduna alır (tek anten zinciri,
+     * komşu ağların beacon'ları filtrelenir). Bağlantı korunur, bildirimler gelmeye devam eder.
+     * Ekran açılınca hemen normale döner.
+     */
+    private fun updatePowerSave(now: Long) {
+        val radio = adapter?.radio ?: return
+        val interactive = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
+        if (interactive) screenOffSince = 0L else if (screenOffSince == 0L) screenOffSince = now
+        val want = !interactive && now - screenOffSince > 30_000 &&
+            WifiState.status == Status.CONNECTED && WifiLink.linkUp &&
+            NetworkStore.flag(this, NetworkStore.OPT_POWERSAVE)
+        if (want == radio.lowPower) return
+        try {
+            if (want) { WifiLink.sendSmPowerSave(true); radio.setPowerSave(true) }
+            else { radio.setPowerSave(false); WifiLink.sendSmPowerSave(false) }
+        } catch (e: Exception) {
+            log("Tasarruf modu değiştirilemedi: ${e.message}")
+        }
+    }
+
+    /** Adaptörü baştan başlatır (firmware yeniden yüklenir). En fazla dakikada bir. */
+    private fun resetAdapterIfStuck(why: String): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - lastAdapterReset < 60_000) return false
+        lastAdapterReset = now
+        log("🔄 Adaptör yeniden başlatılıyor ($why)")
+        closeAdapter()
+        return true
     }
 
     private fun scanNow(force: Boolean) {
@@ -600,7 +643,13 @@ class WifiService : VpnService() {
                 JoinException.Kind.NO_IP -> WifiState.errors[r.ssid] = "IP adresi alınamadı"
                 else -> WifiState.errors[r.ssid] = e.message ?: "Bağlanılamadı"
             }
-            if (gen == opGen) set(Status.IDLE, null)
+            if (gen == opGen) {
+                set(Status.IDLE, null)
+                // Router hiç cevap vermiyorsa sorun çoğu zaman adaptörün takılmasıdır:
+                // söküp takmak yerine yazılımla baştan başlatıp bir kez daha dene.
+                if ((e.kind == JoinException.Kind.TIMEOUT || e.kind == JoinException.Kind.NO_IP) &&
+                    resetAdapterIfStuck("router cevap vermedi")) ensureAdapter()
+            }
         } catch (e: Exception) {
             log("❌ ${r.ssid}: ${e.message}")
             WifiState.errors[r.ssid] = "Bağlanılamadı"
@@ -694,6 +743,12 @@ class WifiService : VpnService() {
                 WifiLink.closeTun()
                 set(Status.IDLE, null)
             } else {
+                if (reconnectAttempts == 2 || reconnectAttempts == 4) {
+                    lastAdapterReset = 0L
+                    resetAdapterIfStuck("yeniden bağlanılamıyor")
+                    ctl.postDelayed({ if (WifiState.status == Status.RECONNECTING) ensureAdapter() }, 1000)
+                    return
+                }
                 // Kanal değişmiş olabilir: kısa tarama yapıp hedefi güncelle
                 try {
                     connector.scan(a.radio, Connector.CHANNELS_24 + Connector.CHANNELS_5, 70)

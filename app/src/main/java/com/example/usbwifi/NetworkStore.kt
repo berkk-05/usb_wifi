@@ -26,7 +26,9 @@ class SavedNetwork(
     var lastChannel: Int = 0,
     var lastConnected: Long = 0,
     /** Kurumsal ağ (WPA2-Enterprise) ise kimlik bilgileri; pmk bu durumda boştur */
-    var eap: EapCredentials? = null
+    var eap: EapCredentials? = null,
+    /** 802.11n bu ağ için: 0 = genel ayar, 1 = açık, 2 = kapalı */
+    var htMode: Int = 0
 )
 
 object NetworkStore {
@@ -76,7 +78,7 @@ object NetworkStore {
                         o.getString("ssid"), pmk,
                         o.optBoolean("auto", true), o.optBoolean("authFailed", false), o.optBoolean("hidden", false),
                         o.optString("bssid", "").takeIf { it.isNotEmpty() }?.let { unb64(it) },
-                        o.optInt("channel", 0), o.optLong("lastConnected", 0), eap)
+                        o.optInt("channel", 0), o.optLong("lastConnected", 0), eap, o.optInt("htMode", 0))
                 } catch (e: Exception) {
                     // Anahtar çözülemedi (ör. Keystore sıfırlandı): bu kaydı atla
                 }
@@ -112,6 +114,7 @@ object NetworkStore {
                 .put("bssid", n.lastBssid?.let { b64(it) } ?: "")
                 .put("channel", n.lastChannel)
                 .put("lastConnected", n.lastConnected)
+                .put("htMode", n.htMode)
                 .apply { if (eapJson != null) put("eap", eapJson) })
         }
         ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString("networks", arr.toString()).apply()
@@ -152,11 +155,19 @@ object NetworkStore {
     const val OPT_BLOCKACK = "opt_blockack"     // A-MPDU / Block Ack
     const val OPT_BGSCAN = "opt_bgscan"         // bağlıyken tarama
     const val OPT_VPN_COMPAT = "opt_vpn_compat" // VPN kendini alt ağ olarak bildirsin (eski API uyumluluğu)
+    const val OPT_POWERSAVE = "opt_powersave"   // ekran kapalıyken tasarruf modu
 
     private val DEFAULTS = mapOf(OPT_HT to false)
 
     fun flag(ctx: Context, name: String, def: Boolean = DEFAULTS[name] ?: true) =
         ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(name, def)
+
+    /** Bu ağa bağlanırken 802.11n kullanılsın mı (ağa özel ayar yoksa genel ayar). */
+    fun htFor(ctx: Context, ssid: String): Boolean = when (get(ctx, ssid)?.htMode) {
+        1 -> true
+        2 -> false
+        else -> flag(ctx, OPT_HT)
+    }
 
     fun setFlag(ctx: Context, name: String, on: Boolean) {
         ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(name, on).apply()

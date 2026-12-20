@@ -228,7 +228,7 @@ object WifiLink {
         val frame = Net.dataFrame(s.me, s.bssid, da, ethertype, payload, s.channel, qos = s.ht)
         val ok = if (s.ht) {
             s.radio.transmit(frame, ack = true, pid = 0, encryptWcid = s.radio.apWcid,
-                htMcs = ladder[rateIdx], shortGi = s.sgi)
+                htMcs = ladder[rateIdx].let { if (s.radio.lowPower && it > 7) it - 8 else it }, shortGi = s.sgi)
         } else {
             s.radio.transmit(frame, ack = true, pid = 0, encryptWcid = s.radio.apWcid, fastRate = true)
         }
@@ -391,6 +391,22 @@ object WifiLink {
         System.arraycopy(s.bssid, 0, h, 4, 6); System.arraycopy(s.me, 0, h, 10, 6); System.arraycopy(s.bssid, 0, h, 16, 6)
         try { s.radio.transmit(h, ack = true, pid = 0) } catch (_: Exception) {}
         lastTx = System.currentTimeMillis()
+    }
+
+    /**
+     * 802.11n SM Power Save eylem çerçevesi: router'a tek akış (MCS 0-7) kullanmasını söyler.
+     * Tasarruf modunda tek alıcı zinciri açık olduğundan gerekir.
+     */
+    fun sendSmPowerSave(enabled: Boolean) {
+        val s = session ?: return
+        if (!s.ht) return
+        val f = ByteArray(24 + 3)
+        f[0] = 0xd0.toByte()                       // yönetim / action
+        System.arraycopy(s.bssid, 0, f, 4, 6); System.arraycopy(s.me, 0, f, 10, 6); System.arraycopy(s.bssid, 0, f, 16, 6)
+        f[24] = 7                                  // kategori: HT
+        f[25] = 1                                  // SM Power Save
+        f[26] = if (enabled) 0x01 else 0x00        // bit0 etkin, bit1=0 → statik
+        try { s.radio.transmit(f, ack = true, pid = 0) } catch (_: Exception) {}
     }
 
     // ---------------- Hız kontrolü ----------------

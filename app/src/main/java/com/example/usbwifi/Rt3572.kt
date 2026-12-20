@@ -66,8 +66,13 @@ class Rt3572(
     }
 
     // ---- EEPROM'dan türetilen ayarlar (rt2800_init_eeprom / validate_eeprom) ----
-    private val txChainNum: Int
-    private val rxChainNum: Int
+    private val txChainHw: Int
+    private val rxChainHw: Int
+    /** Tasarruf modunda tek anten zinciri kullanılır (RF kısmının yarısı kapanır). */
+    @Volatile var lowPower = false
+        private set
+    private val txChainNum: Int get() = if (lowPower) 1 else txChainHw
+    private val rxChainNum: Int get() = if (lowPower) 1 else rxChainHw
     private val extLnaBg: Boolean
     private val extLnaA: Boolean
     private val btCoexist: Boolean
@@ -124,8 +129,8 @@ class Rt3572(
             w = sf(w, EEPROM_RSSI_A2_LNA_A2, defaultLnaGain)
         ee[EE_RSSI_A2] = w
 
-        txChainNum = gf(ee[EE_NIC_CONF0], EEPROM_NIC_CONF0_TXPATH)
-        rxChainNum = gf(ee[EE_NIC_CONF0], EEPROM_NIC_CONF0_RXPATH)
+        txChainHw = gf(ee[EE_NIC_CONF0], EEPROM_NIC_CONF0_TXPATH)
+        rxChainHw = gf(ee[EE_NIC_CONF0], EEPROM_NIC_CONF0_RXPATH)
         val conf1 = ee[EE_NIC_CONF1]
         extLnaA = gf(conf1, EEPROM_NIC_CONF1_EXTERNAL_LNA_5G) != 0
         extLnaBg = gf(conf1, EEPROM_NIC_CONF1_EXTERNAL_LNA_2G) != 0
@@ -610,7 +615,7 @@ class Rt3572(
         reg = sf(reg, RX_FILTER_CFG_DROP_CRC_ERROR, 1)
         reg = sf(reg, RX_FILTER_CFG_DROP_PHY_ERROR, 1)
         reg = sf(reg, RX_FILTER_CFG_DROP_NOT_TO_ME, 1)
-        reg = sf(reg, RX_FILTER_CFG_DROP_NOT_MY_BSSD, 0)
+        reg = sf(reg, RX_FILTER_CFG_DROP_NOT_MY_BSSD, if (lowPower) 1 else 0)
         reg = sf(reg, RX_FILTER_CFG_DROP_VER_ERROR, 1)
         reg = sf(reg, RX_FILTER_CFG_DROP_MULTICAST, 0)
         reg = sf(reg, RX_FILTER_CFG_DROP_BROADCAST, 0)
@@ -625,6 +630,19 @@ class Rt3572(
         reg = sf(reg, RX_FILTER_CFG_DROP_BAR, 1)
         reg = sf(reg, RX_FILTER_CFG_DROP_CNTL, 1)
         wr(RX_FILTER_CFG, reg)
+    }
+
+    /**
+     * Ekran kapalıyken tasarruf: tek TX/RX zinciri (diğer zincirin RF/LNA/PA blokları kapanır)
+     * ve yalnızca kendi router'ımızın çerçeveleri (komşu ağların beacon'ları işlenmez).
+     */
+    fun setPowerSave(on: Boolean) {
+        if (on == lowPower) return
+        lowPower = on
+        configAnt()
+        if (currentChannel != 0) setChannel(currentChannel)
+        configFilter()
+        log(if (on) "🌙 Tasarruf modu: tek anten zinciri, komşu ağlar filtreleniyor" else "☀️ Tasarruf modu kapandı")
     }
 
     private fun setMacAddress() {

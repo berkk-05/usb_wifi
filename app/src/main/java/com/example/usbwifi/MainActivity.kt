@@ -320,7 +320,7 @@ class MainActivity : Activity() {
         more.addView(divider())
         more.addView(row(null, "VPN ve bağlantı türü", WifiState.vpnSourceInfo, onClick = { showVpnSettings() }))
         more.addView(divider())
-        more.addView(row(null, "Gelişmiş", "802.11n, Block Ack, bağlıyken tarama", onClick = { showAdvanced() }))
+        more.addView(row(null, "Gelişmiş", "802.11n, Block Ack, tasarruf modu", onClick = { showAdvanced() }))
         more.addView(divider())
         more.addView(row(null, "Günlük", "Teknik ayrıntılar", onClick = { showLog() }))
         content.addCard(more)
@@ -375,16 +375,32 @@ class MainActivity : Activity() {
 
     private fun onNetworkLong(n: ScanResult) {
         val sv = NetworkStore.get(this, n.ssid) ?: return
+        val htNames = arrayOf("genel ayar", "açık", "kapalı")
         val items = arrayOf<CharSequence>("Bağlan", "Şifreyi değiştir",
-            if (sv.autoConnect) "Otomatik yeniden bağlanmayı kapat" else "Otomatik yeniden bağlanmayı aç", "Ağı unut")
+            if (sv.autoConnect) "Otomatik yeniden bağlanmayı kapat" else "Otomatik yeniden bağlanmayı aç",
+            "802.11n: ${htNames[sv.htMode.coerceIn(0, 2)]}", "Ağı unut")
         AlertDialog.Builder(this).setTitle(n.ssid).setItems(items) { _, which ->
             when (which) {
                 0 -> service?.connect(n, null)
                 1 -> if (n.isEnterprise) showEnterprise(n) else showPassword(n)
                 2 -> service?.setAutoReconnect(n.ssid, !sv.autoConnect)
-                3 -> confirmForget(n.ssid)
+                3 -> showHtMode(n.ssid, sv.htMode)
+                4 -> confirmForget(n.ssid)
             }
         }.show()
+    }
+
+    /** Bu ağ için 802.11n: bazı modemlerde 11n yavaş, bazılarında hızlı; ağ başına seçilir. */
+    private fun showHtMode(ssid: String, current: Int) {
+        val global = if (NetworkStore.flag(this, NetworkStore.OPT_HT)) "açık" else "kapalı"
+        val opts = arrayOf<CharSequence>("Genel ayarı kullan (şu an $global)", "Bu ağda açık", "Bu ağda kapalı")
+        AlertDialog.Builder(this).setTitle("802.11n · $ssid")
+            .setSingleChoiceItems(opts, current.coerceIn(0, 2)) { d, which ->
+                service?.setHtMode(ssid, which)
+                d.dismiss()
+            }
+            .setNegativeButton("İptal", null)
+            .show()
     }
 
     private fun passwordField(hint: String) = EditText(this).apply {
@@ -599,6 +615,7 @@ class MainActivity : Activity() {
         val ht = opt(NetworkStore.OPT_HT, "802.11n (Wi-Fi 4) — deneysel", "Kapalıyken 802.11g kullanılır (bu adaptörde şu an daha hızlı).")
         val ba = opt(NetworkStore.OPT_BLOCKACK, "Block Ack (paket kümeleme)", "Router'ın paketleri kümeleyerek göndermesine izin verir.")
         val bg = opt(NetworkStore.OPT_BGSCAN, "Bağlıyken tara", "Ekran açıkken ve trafik azken diğer kanallara kısa süre bakar.")
+        val ps = opt(NetworkStore.OPT_POWERSAVE, "Ekran kapalıyken tasarruf", "Ekran kapanınca adaptör tek antene geçer ve komşu ağları dinlemez; daha az ısınır. Bildirimler gelmeye devam eder.")
         AlertDialog.Builder(this)
             .setTitle("Gelişmiş")
             .setView(box)
@@ -608,6 +625,7 @@ class MainActivity : Activity() {
                 NetworkStore.setFlag(this, NetworkStore.OPT_HT, ht.isChecked)
                 NetworkStore.setFlag(this, NetworkStore.OPT_BLOCKACK, ba.isChecked)
                 NetworkStore.setFlag(this, NetworkStore.OPT_BGSCAN, bg.isChecked)
+                NetworkStore.setFlag(this, NetworkStore.OPT_POWERSAVE, ps.isChecked)
                 if (changed && WifiState.status == Status.CONNECTED) service?.reconnectNow()
             }
             .setNegativeButton("İptal", null)
