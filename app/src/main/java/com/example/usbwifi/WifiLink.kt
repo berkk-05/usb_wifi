@@ -60,6 +60,8 @@ object WifiLink {
     @Volatile var txErrors = 0L
     @Volatile var reconnects = 0
     @Volatile var lastRssi = -128
+    /** Router beacon'larından zincir başına sinyal; son 20 beacon'un ortalaması (dalgalanmayı azaltır) */
+    @Volatile var chainRssiAvg = DoubleArray(0)
 
     private fun log(s: String) = WifiState.log(s)
 
@@ -314,7 +316,13 @@ object WifiLink {
         val st = Ieee80211.frameSubtype(d)
         if (st == 8 || st == 5) {
             beaconSink?.invoke(f, if (offChannel) scanChannel else s.channel)
-            if (st == 8 && Ieee80211.addr3(d).contentEquals(s.bssid)) lastRssi = f.rssi
+            if (st == 8 && Ieee80211.addr3(d).contentEquals(s.bssid)) {
+                lastRssi = f.rssi
+                val c = f.chainRssi
+                val avg = if (chainRssiAvg.size == c.size) chainRssiAvg.copyOf() else DoubleArray(c.size) { c[it].toDouble() }
+                for (i in c.indices) if (c[i] > -128) avg[i] += (c[i] - avg[i]) / 20.0
+                chainRssiAvg = avg
+            }
             return
         }
         if (!Ieee80211.addr1(d).contentEquals(s.me) || !Ieee80211.addr2(d).contentEquals(s.bssid)) return

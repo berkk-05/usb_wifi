@@ -570,6 +570,10 @@ class MainActivity : Activity() {
         val rssi = if (WifiLink.lastRssi > -128) WifiLink.lastRssi else r?.rssi ?: -128
         val quality = when (WifiIcon.levelFor(rssi)) { 4 -> "Çok iyi"; 3 -> "İyi"; 2 -> "Orta"; 1 -> "Zayıf"; else -> "Çok zayıf" }
         item("Sinyal gücü", "$quality ($rssi dBm)")
+        val chains = WifiLink.chainRssiAvg
+        if (WifiState.status == Status.CONNECTED && chains.size >= 2)
+            item("Anten başına sinyal (ortalama)", chains.mapIndexed { i, v -> "Anten $i: %.0f dBm".format(v) }.joinToString("  ·  ") +
+                if (WifiLink.session?.radio?.lowPower == true) "\n(tasarruf modunda yalnız Anten 0 dinliyor)" else "")
         if (s != null && WifiState.status == Status.CONNECTED) {
             item("Bağlantı hızı", "Gönderim ${WifiLink.txRateDesc()} · alım ${WifiLink.rxRateDesc}")
             item("Wi-Fi standardı", if (s.ht) "Wi-Fi 4 (802.11n${if (s.streams >= 2) ", 2x2" else ""})" else "802.11g")
