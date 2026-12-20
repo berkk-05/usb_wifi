@@ -1,5 +1,9 @@
 # USB Wi-Fi
 
+<p align="center"><img src="docs/demo.gif" width="300" alt="Demo: no SIM, built-in Wi-Fi off — connecting through the USB adapter and running a speed test"></p>
+
+<p align="center"><i>No SIM, built-in Wi-Fi off: connected through the USB adapter · <a href="docs/demo.mp4">video</a></i></p>
+
 [English](#english) · [Türkçe](#türkçe)
 
 ## English
