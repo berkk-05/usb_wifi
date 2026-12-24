@@ -323,7 +323,7 @@ class MainActivity : Activity() {
         more.addView(divider())
         more.addView(row(null, loc("VPN ve bağlantı türü", "VPN and connection type"), WifiState.vpnSourceInfo, onClick = { showVpnSettings() }))
         more.addView(divider())
-        more.addView(row(null, loc("Gelişmiş", "Advanced"), loc("802.11n, Block Ack, tasarruf modu", "802.11n, Block Ack, power saving"), onClick = { showAdvanced() }))
+        more.addView(row(null, loc("Gelişmiş", "Advanced"), loc("802.11n, Block Ack, tasarruf, bildirim", "802.11n, Block Ack, power saving, notification"), onClick = { showAdvanced() }))
         more.addView(divider())
         more.addView(row(null, loc("Günlük", "Log"), loc("Teknik ayrıntılar", "Technical details"), onClick = { showLog() }))
         more.addView(divider())
@@ -645,6 +645,7 @@ class MainActivity : Activity() {
         val ba = opt(NetworkStore.OPT_BLOCKACK, loc("Block Ack (paket kümeleme)", "Block Ack (packet aggregation)"), loc("Router'ın paketleri kümeleyerek göndermesine izin verir.", "Lets the router send packets in aggregated batches."))
         val bg = opt(NetworkStore.OPT_BGSCAN, loc("Bağlıyken tara", "Scan while connected"), loc("Ekran açıkken ve trafik azken diğer kanallara kısa süre bakar.", "Briefly checks other channels while the screen is on and traffic is low."))
         val ps = opt(NetworkStore.OPT_POWERSAVE, loc("Ekran kapalıyken tasarruf", "Power saving with screen off"), loc("Ekran kapanınca adaptör tek antene geçer ve komşu ağları dinlemez; daha az ısınır. Bildirimler gelmeye devam eder.", "When the screen is off, the adapter switches to one antenna and ignores nearby networks, so it runs cooler. Notifications still arrive."))
+        val qn = opt(NetworkStore.OPT_QUIET_NOTIF, loc("Bildirimi gizle", "Hide notification"), loc("Bildirim simgesi durum çubuğundan kalkar, bildirim listenin en altına küçülür ve hız göstermez. Android arka planda çalışan uygulamalar için bildirimi zorunlu tuttuğu için tamamen kaldırılamaz.", "Removes the status bar icon and shrinks the notification to the bottom of the list without speed info. It can't be removed completely because Android requires a notification for apps running in the background."))
         AlertDialog.Builder(this)
             .setTitle(loc("Gelişmiş", "Advanced"))
             .setView(box)
@@ -655,6 +656,10 @@ class MainActivity : Activity() {
                 NetworkStore.setFlag(this, NetworkStore.OPT_BLOCKACK, ba.isChecked)
                 NetworkStore.setFlag(this, NetworkStore.OPT_BGSCAN, bg.isChecked)
                 NetworkStore.setFlag(this, NetworkStore.OPT_POWERSAVE, ps.isChecked)
+                if (qn.isChecked != NetworkStore.flag(this, NetworkStore.OPT_QUIET_NOTIF)) {
+                    NetworkStore.setFlag(this, NetworkStore.OPT_QUIET_NOTIF, qn.isChecked)
+                    service?.refreshNotification()
+                }
                 if (changed && WifiState.status == Status.CONNECTED) service?.reconnectNow()
             }
             .setNegativeButton(loc("İptal", "Cancel"), null)

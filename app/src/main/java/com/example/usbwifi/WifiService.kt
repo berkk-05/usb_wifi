@@ -37,6 +37,8 @@ class WifiService : VpnService() {
         const val ACTION_WIFI_OFF = "com.example.usbwifi.WIFI_OFF"
         const val ACTION_USB_PERMISSION = "com.example.usbwifi.SVC_USB_PERMISSION"
         const val CHANNEL_ID = "usbwifi"
+        /** Gizli bildirim kanalı: durum çubuğunda simge yok, bildirim listesinin en altında küçük durur */
+        const val CHANNEL_MIN = "usbwifi_min"
         const val NOTIF_ID = 1
 
         /** Adaptör çıkarıldıktan sonra VPN'in açık tutulacağı süre (gevşek kablo için). */
@@ -768,6 +770,8 @@ class WifiService : VpnService() {
             val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, loc("USB Wi-Fi bağlantısı", "USB Wi-Fi connection"),
                 NotificationManager.IMPORTANCE_LOW))
+            nm.createNotificationChannel(NotificationChannel(CHANNEL_MIN, loc("USB Wi-Fi (gizli)", "USB Wi-Fi (hidden)"),
+                NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
         }
     }
 
@@ -782,18 +786,21 @@ class WifiService : VpnService() {
             downKBs = (rx - lastRx).coerceAtLeast(0) / 2048.0
             upKBs = (tx - lastTx).coerceAtLeast(0) / 2048.0
             lastRx = rx; lastTx = tx
-            if (WifiState.status == Status.CONNECTED) updateNotification()
+            if (WifiState.status == Status.CONNECTED && !quietNotification()) updateNotification()
             main.postDelayed(this, 2000)
         }
     }
 
     private val stateListener: () -> Unit = { main.post { updateNotification() } }
 
+    /** "Bildirimi gizle" açıksa: simgesiz, hız göstermeyen, en alta inen küçük bildirim. */
+    private fun quietNotification() = NetworkStore.flag(this, NetworkStore.OPT_QUIET_NOTIF)
+
     private fun buildNotification(): Notification {
         val ssid = WifiState.currentSsid ?: ""
         val (title, text) = when (WifiState.status) {
             Status.CONNECTED -> loc("Bağlı: $ssid", "Connected: $ssid") to (if (WifiState.vpnPermissionNeeded) loc("VPN izni için dokunun", "Tap to grant VPN permission")
-                else "↓ %.0f KB/s  ↑ %.0f KB/s".format(downKBs, upKBs))
+                else if (quietNotification()) "" else "↓ %.0f KB/s  ↑ %.0f KB/s".format(downKBs, upKBs))
             Status.CONNECTING -> loc("Bağlanıyor: $ssid", "Connecting: $ssid") to ""
             Status.OBTAINING_IP -> loc("IP adresi alınıyor: $ssid", "Getting IP address: $ssid") to ""
             Status.RECONNECTING -> loc("Yeniden bağlanıyor: $ssid", "Reconnecting: $ssid") to
@@ -806,14 +813,16 @@ class WifiService : VpnService() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE)
         @Suppress("DEPRECATION")
-        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL_ID) else Notification.Builder(this)
+        val quiet = quietNotification()
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, if (quiet) CHANNEL_MIN else CHANNEL_ID)
+            else Notification.Builder(this).setPriority(if (quiet) Notification.PRIORITY_MIN else Notification.PRIORITY_LOW)
         b.setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle("USB Wi-Fi · $title")
             .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-        if (WifiState.status in listOf(Status.CONNECTED, Status.CONNECTING, Status.OBTAINING_IP, Status.RECONNECTING)) {
+        if (!quiet && WifiState.status in listOf(Status.CONNECTED, Status.CONNECTING, Status.OBTAINING_IP, Status.RECONNECTING)) {
             val stop = PendingIntent.getService(this, 1,
                 Intent(this, WifiService::class.java).setAction(ACTION_DISCONNECT), PendingIntent.FLAG_IMMUTABLE)
             b.addAction(Notification.Action.Builder(null, loc("Bağlantıyı kes", "Disconnect"), stop).build())

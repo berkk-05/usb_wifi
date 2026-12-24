@@ -156,8 +156,9 @@ object NetworkStore {
     const val OPT_BGSCAN = "opt_bgscan"         // bağlıyken tarama
     const val OPT_VPN_COMPAT = "opt_vpn_compat" // VPN kendini alt ağ olarak bildirsin (eski API uyumluluğu)
     const val OPT_POWERSAVE = "opt_powersave"   // ekran kapalıyken tasarruf modu
+    const val OPT_QUIET_NOTIF = "opt_quiet_notif" // bildirimi gizle (simgesiz, en altta, hız göstermez)
 
-    private val DEFAULTS = mapOf(OPT_HT to false)
+    private val DEFAULTS = mapOf(OPT_HT to false, OPT_QUIET_NOTIF to false)
 
     fun flag(ctx: Context, name: String, def: Boolean = DEFAULTS[name] ?: true) =
         ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(name, def)
