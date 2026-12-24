@@ -36,6 +36,15 @@ Enterprise networks ask for a username and password; the server certificate is p
 - Play Store downloads stuck on pending → set the download preference in Play Store settings to "Over any network".
 - When reporting a bug, attach a screenshot of the app's **Günlük** (Log) screen in [Issues](../../issues).
 
+### Privacy & security
+
+- **No internet permission.** The app does not request Android's `INTERNET` permission, so it cannot open connections to any server by itself. It only moves packets between the USB adapter and the VPN interface. You can check this in [AndroidManifest.xml](app/src/main/AndroidManifest.xml).
+- **No third-party libraries** besides AndroidX: no analytics, ads or tracking SDKs.
+- **No root, sandboxed.** It runs as a normal Android app and cannot modify the system.
+- **Built from public source.** Release APKs are built by [GitHub Actions](../../actions) from this repository with public logs, or you can build it yourself.
+- Like any VPN app, your traffic passes through it on the device (most of it is HTTPS-encrypted anyway). Wi-Fi passwords are stored encrypted with the Android Keystore.
+- Parts of this code were written with the help of an AI assistant (Claude). Review it yourself if that matters to you; the code base is small.
+
 ### Limitations
 
 - Open (passwordless) networks are not supported yet.
@@ -77,6 +86,15 @@ Kurumsal ağlarda kullanıcı adı ve şifre istenir; sunucu sertifikası ilk ba
 - Bağlı ama internet yok → VPN iznini ver, açık olan başka bir VPN varsa kapat.
 - Play Store indirmeleri bekliyor → Play Store ayarlarında indirme tercihini "Herhangi bir ağ" yap.
 - Hata bildirirken uygulamadaki **Günlük** ekranının görüntüsünü [Issues](../../issues) kısmına ekle.
+
+### Gizlilik ve güvenlik
+
+- **İnternet izni yok.** Uygulama Android'in `INTERNET` iznini istemiyor; yani kendisi hiçbir sunucuya bağlantı açamaz. Yalnızca paketleri USB adaptörle VPN arayüzü arasında taşır. Bunu [AndroidManifest.xml](app/src/main/AndroidManifest.xml) dosyasından kontrol edebilirsin.
+- AndroidX dışında **üçüncü taraf kütüphane yok**: analiz, reklam ya da takip kütüphanesi bulunmuyor.
+- **Root yok, sanal alanda çalışır.** Normal bir Android uygulaması olarak çalışır, sistemi değiştiremez.
+- **Açık kaynaktan derlenir.** Sürüm APK'ları bu repodan [GitHub Actions](../../actions) ile, herkese açık kayıtlarla derlenir. İstersen kendin de derleyebilirsin.
+- Her VPN uygulaması gibi trafiğin cihaz üzerinde bu uygulamadan geçer (çoğu zaten HTTPS ile şifreli). Wi-Fi şifreleri Android Keystore ile şifrelenerek saklanır.
+- Kodun bir kısmı bir yapay zekâ asistanı (Claude) yardımıyla yazıldı. Senin için önemliyse kodu kendin incele; kod tabanı küçük.
 
 ### Sınırlamalar
 
