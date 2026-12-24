@@ -349,13 +349,20 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
     // ---------------- DHCP + ARP ----------------
 
     /** IP alınamazsa sorunun nerede olduğunu günlüğe yazmak için sayaçlar. */
-    private class DhcpStats { var frames = 0; var unparsed = 0; var packets = 0; var dhcpOther = 0 }
+    private class DhcpStats {
+        var frames = 0; var unparsed = 0; var packets = 0; var dhcpOther = 0
+        var notDecrypted = 0; var cipherErr = 0; var htc = 0; var amsdu = 0
+        var sample: String? = null
+    }
     private var dhcpStats = DhcpStats()
 
     private fun logDhcpStats() {
         val s = dhcpStats
         log(loc("  DHCP ayrıntı: ${s.frames} veri çerçevesi, ${s.unparsed} çözülemeyen, ${s.packets} paket, ${s.dhcpOther} başka DHCP",
             "  DHCP details: ${s.frames} data frames, ${s.unparsed} unparsed, ${s.packets} packets, ${s.dhcpOther} other DHCP"))
+        log(loc("  Şifresi çözülmemiş ${s.notDecrypted}, şifre hatası ${s.cipherErr}, HT Control ${s.htc}, A-MSDU ${s.amsdu}",
+            "  Not decrypted ${s.notDecrypted}, cipher errors ${s.cipherErr}, HT Control ${s.htc}, A-MSDU ${s.amsdu}"))
+        s.sample?.let { log(loc("  Örnek çerçeve: $it", "  Sample frame: $it")) }
     }
 
     private fun pump(radio: Rt3572, me: ByteArray, bssid: ByteArray, channel: Int, myIp: ByteArray?, ms: Int,
@@ -368,8 +375,20 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
                 if (isDeauthFor(d, me, bssid)) throw JoinException(JoinException.Kind.REJECTED, loc("Router bağlantıyı kesti", "Router disconnected"))
                 if (d.size < 24 || Ieee80211.frameType(d) != 2) continue
                 dhcpStats.frames++
+                val fc1 = d[1].toInt() and 0xff
+                val qos = (Ieee80211.frameSubtype(d) and 0x8) != 0
+                if ((fc1 and 0x40) != 0 && !f.decrypted) dhcpStats.notDecrypted++
+                if (f.cipherError != 0) dhcpStats.cipherErr++
+                if (qos && (fc1 and 0x80) != 0) dhcpStats.htc++
+                if (qos && d.size > 24 && (d[24].toInt() and 0x80) != 0) dhcpStats.amsdu++
                 val pkts = Net.parseDataFrames(d)
-                if (pkts.isEmpty()) { dhcpStats.unparsed++; continue }
+                if (pkts.isEmpty()) {
+                    dhcpStats.unparsed++
+                    if (dhcpStats.sample == null && (Ieee80211.frameSubtype(d) and 0x4) == 0)
+                        dhcpStats.sample = "len=${d.size} dec=${f.decrypted} err=${f.cipherError} " +
+                            d.take(40).joinToString("") { "%02x".format(it) }
+                    continue
+                }
                 for (pkt in pkts) {
                     dhcpStats.packets++
                     if (pkt.ethertype == Net.ETH_ARP && myIp != null && pkt.payload.size >= 28 &&

@@ -1279,8 +1279,13 @@ class Rt3572(
         var len = 24
         if (type == 2) {
             if ((fc and 0x0300) == 0x0300) len += 6
-            if ((subtype and 0x8) != 0) len += 2
-        }
+            if ((subtype and 0x8) != 0) {
+                len += 2
+                // +HTC (Order biti): QoS veri çerçevesinde 4 baytlık HT Control alanı. Hesaba katılmazsa
+                // donanımın eklediği hizalama dolgusu yanlış yerden silinir ve çerçeve bozulur.
+                if ((fc and 0x8000) != 0) len += 4
+            }
+        } else if (type == 0 && (fc and 0x8000) != 0) len += 4
         return len
     }
 
