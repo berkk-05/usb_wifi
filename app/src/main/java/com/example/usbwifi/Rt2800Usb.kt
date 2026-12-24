@@ -63,7 +63,7 @@ class Rt2800Usb(private val conn: UsbDeviceConnection, private val log: (String)
             n = conn.controlTransfer(REQ_IN, USB_MULTI_READ, 0, offset, buf, 4, REGISTER_TIMEOUT)
             if (n == 4) return le32(buf, 0)
         }
-        throw HwException("readReg(0x%04x) başarısız: %d".format(offset, n))
+        throw HwException(loc("readReg(0x%04x) başarısız: %d", "readReg(0x%04x) failed: %d").format(offset, n))
     }
 
     fun writeReg(offset: Int, value: Int) {
@@ -75,7 +75,7 @@ class Rt2800Usb(private val conn: UsbDeviceConnection, private val log: (String)
             n = conn.controlTransfer(REQ_OUT, USB_MULTI_WRITE, 0, offset, buf, 4, REGISTER_TIMEOUT)
             if (n == 4) return
         }
-        throw HwException("writeReg(0x%04x) başarısız: %d".format(offset, n))
+        throw HwException(loc("writeReg(0x%04x) başarısız: %d", "writeReg(0x%04x) failed: %d").format(offset, n))
     }
 
     /** rt2x00usb_register_multiwrite: 64 baytlık parçalar halinde yazar. */
@@ -87,7 +87,7 @@ class Rt2800Usb(private val conn: UsbDeviceConnection, private val log: (String)
             val size = minOf(CSR_CACHE_SIZE, left)
             val chunk = data.copyOfRange(pos, pos + size)
             val n = conn.controlTransfer(REQ_OUT, USB_MULTI_WRITE, 0, off, chunk, size, REGISTER_TIMEOUT)
-            if (n != size) throw HwException("multiWrite(0x%04x) başarısız: %d".format(off, n))
+            if (n != size) throw HwException(loc("multiWrite(0x%04x) başarısız: %d", "multiWrite(0x%04x) failed: %d").format(off, n))
             off += size; pos += size; left -= size
         }
     }
@@ -95,7 +95,7 @@ class Rt2800Usb(private val conn: UsbDeviceConnection, private val log: (String)
     /** rt2x00usb_vendor_request_sw: veri olmadan tek komut. */
     fun vendorRequestSw(request: Int, offset: Int, value: Int, timeout: Int) {
         val n = conn.controlTransfer(REQ_OUT, request, value, offset, null, 0, timeout)
-        if (n < 0) throw HwException("vendorRequestSw(req=$request, value=$value) başarısız: $n")
+        if (n < 0) throw HwException(loc("vendorRequestSw(req=$request, value=$value) başarısız: $n", "vendorRequestSw(req=$request, value=$value) failed: $n"))
     }
 
     /** Bir register alanının (mask) sıfırlanmasını bekler (rt2800_regbusy_read). */
@@ -105,7 +105,7 @@ class Rt2800Usb(private val conn: UsbDeviceConnection, private val log: (String)
             if ((reg and mask) == 0) return reg
             Thread.sleep(1)
         }
-        throw HwException("0x%04x register'ı meşgul kaldı (mask 0x%08x)".format(offset, mask))
+        throw HwException(loc("0x%04x register'ı meşgul kaldı (mask 0x%08x)", "register 0x%04x stayed busy (mask 0x%08x)").format(offset, mask))
     }
 
     // ---------------- Firmware ----------------
@@ -116,7 +116,7 @@ class Rt2800Usb(private val conn: UsbDeviceConnection, private val log: (String)
             if (reg != 0 && reg != -1) return
             Thread.sleep(1)
         }
-        throw HwException("Donanım kararsız (MAC_CSR0 hazır değil)")
+        throw HwException(loc("Donanım kararsız (MAC_CSR0 hazır değil)", "Hardware unstable (MAC_CSR0 not ready)"))
     }
 
     /** rt2800usb_autorun_detect: true ise çip firmware'ini kendi yüklemiş demektir. */
@@ -126,7 +126,7 @@ class Rt2800Usb(private val conn: UsbDeviceConnection, private val log: (String)
             REGISTER_TIMEOUT_FIRMWARE)
         // Çip burada 4 yerine 1 bayt dönebiliyor; Linux da uzunluğu kontrol etmiyor.
         // Gerekli bilgi (en düşük 2 bit) ilk baytta.
-        if (n < 1) throw HwException("autorunDetect başarısız: $n")
+        if (n < 1) throw HwException(loc("autorunDetect başarısız: $n", "autorunDetect failed: $n"))
         return (buf[0].toInt() and 0x3) == 2
     }
 
@@ -146,7 +146,7 @@ class Rt2800Usb(private val conn: UsbDeviceConnection, private val log: (String)
 
     /** Firmware dosyasının (8 KB, iki adet 4 KB parça) CRC'sini doğrular. */
     fun checkFirmware(fw: ByteArray): String? {
-        if (fw.size != 8192) return "Firmware boyutu ${fw.size}, 8192 olmalı"
+        if (fw.size != 8192) return loc("Firmware boyutu ${fw.size}, 8192 olmalı", "Firmware size ${fw.size}, should be 8192")
         for (part in 0 until 2) {
             val base = part * 4096
             val fwCrc = ((fw[base + 4094].toInt() and 0xff) shl 8) or (fw[base + 4095].toInt() and 0xff)
@@ -156,7 +156,7 @@ class Rt2800Usb(private val conn: UsbDeviceConnection, private val log: (String)
                 repeat(8) { crc = if ((crc and 1) != 0) (crc ushr 1) xor 0x8408 else crc ushr 1 }
             }
             crc = ((crc and 0xff) shl 8) or ((crc ushr 8) and 0xff)  // swab16
-            if (crc != fwCrc) return "Parça $part CRC hatalı (0x%04x != 0x%04x)".format(crc, fwCrc)
+            if (crc != fwCrc) return loc("Parça $part CRC hatalı (0x%04x != 0x%04x)", "Part $part CRC mismatch (0x%04x != 0x%04x)").format(crc, fwCrc)
         }
         return null
     }
@@ -168,9 +168,9 @@ class Rt2800Usb(private val conn: UsbDeviceConnection, private val log: (String)
         disableWpdma()
 
         if (autorunDetect()) {
-            log("Çip AutoRun modunda, firmware yazmaya gerek yok.")
+            log(loc("Çip AutoRun modunda, firmware yazmaya gerek yok.", "Chip is in AutoRun mode, no need to write firmware."))
         } else {
-            log("Firmware yazılıyor (4096 bayt → 0x3000)...")
+            log(loc("Firmware yazılıyor (4096 bayt → 0x3000)...", "Writing firmware (4096 bytes → 0x3000)..."))
             multiWrite(FIRMWARE_IMAGE_BASE, fw, 4096, 4096)
         }
         writeReg(H2M_MAILBOX_CID, -1)
@@ -184,8 +184,8 @@ class Rt2800Usb(private val conn: UsbDeviceConnection, private val log: (String)
             if ((readReg(PBF_SYS_CTRL) and 0x80) != 0) { ready = true; break }
             Thread.sleep(1)
         }
-        if (!ready) throw HwException("PBF_SYS_CTRL hazır olmadı — firmware başlamadı")
-        log("PBF_SYS_CTRL hazır ✔")
+        if (!ready) throw HwException(loc("PBF_SYS_CTRL hazır olmadı — firmware başlamadı", "PBF_SYS_CTRL not ready — firmware did not start"))
+        log(loc("PBF_SYS_CTRL hazır ✔", "PBF_SYS_CTRL ready ✔"))
 
         disableWpdma()
         writeReg(H2M_BBP_AGENT, 0)
@@ -202,7 +202,7 @@ class Rt2800Usb(private val conn: UsbDeviceConnection, private val log: (String)
         val useEfuse = autorunDetect() || ((readReg(EFUSE_CTRL) and 0x80000000.toInt()) != 0)
         val words = IntArray(EEPROM_SIZE / 2)
         if (useEfuse) {
-            log("EEPROM kaynağı: eFuse")
+            log(loc("EEPROM kaynağı: eFuse", "EEPROM source: eFuse"))
             var i = 0
             while (i < words.size) {
                 var reg = readReg(EFUSE_CTRL)
@@ -221,10 +221,10 @@ class Rt2800Usb(private val conn: UsbDeviceConnection, private val log: (String)
                 i += 8
             }
         } else {
-            log("EEPROM kaynağı: harici EEPROM")
+            log(loc("EEPROM kaynağı: harici EEPROM", "EEPROM source: external EEPROM"))
             val buf = ByteArray(EEPROM_SIZE)
             val n = conn.controlTransfer(REQ_IN, USB_EEPROM_READ, 0, 0, buf, EEPROM_SIZE, 2000)
-            if (n != EEPROM_SIZE) throw HwException("EEPROM okuma başarısız: $n")
+            if (n != EEPROM_SIZE) throw HwException(loc("EEPROM okuma başarısız: $n", "EEPROM read failed: $n"))
             for (w in words.indices) {
                 words[w] = (buf[w * 2].toInt() and 0xff) or ((buf[w * 2 + 1].toInt() and 0xff) shl 8)
             }

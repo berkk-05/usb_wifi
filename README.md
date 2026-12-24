@@ -18,6 +18,7 @@ An Android app that connects the phone to the internet through a USB Wi-Fi adapt
 - WPA2-Personal and WPA2-Enterprise (PEAP-MSCHAPv2)
 - DHCP, with internet passed to the phone through a VPN
 - Auto-connect to saved networks
+- English and Turkish interface (follows the phone language, can be changed in the app)
 
 ### Install
 
@@ -26,7 +27,7 @@ Download the latest APK from [Releases](../../releases) and install it. New vers
 ### Usage
 
 1. Plug in the adapter with an OTG cable and allow USB access.
-2. Pick a network, enter the password, tap **Bağlan** (Connect).
+2. Pick a network, enter the password, tap **Connect**.
 3. Grant the **VPN permission** on first use; this is how internet reaches the phone.
 
 Enterprise networks ask for a username and password; the server certificate is pinned on first connection.
@@ -34,7 +35,7 @@ Enterprise networks ask for a username and password; the server certificate is p
 **Trouble?**
 - Connected but no internet → grant the VPN permission and turn off any other VPN app.
 - Play Store downloads stuck on pending → set the download preference in Play Store settings to "Over any network".
-- When reporting a bug, attach a screenshot of the app's **Günlük** (Log) screen in [Issues](../../issues).
+- When reporting a bug, attach a screenshot of the app's **Log** screen in [Issues](../../issues).
 
 ### Privacy & security
 
@@ -49,7 +50,6 @@ Enterprise networks ask for a username and password; the server certificate is p
 
 - Open (passwordless) networks are not supported yet.
 - 5 GHz is experimental.
-- The app interface is in Turkish.
 
 ### License
 
@@ -69,6 +69,7 @@ Root gerektirmeden, USB Wi-Fi adaptörüyle Android telefonu internete bağlayan
 - WPA2-Kişisel ve WPA2-Kurumsal (PEAP-MSCHAPv2)
 - DHCP ve VPN üzerinden telefona internet aktarımı
 - Kayıtlı ağlara otomatik bağlanma
+- Türkçe ve İngilizce arayüz (telefonun diline göre, uygulamadan değiştirilebilir)
 
 ### Kurulum
 

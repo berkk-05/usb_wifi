@@ -174,7 +174,7 @@ object WifiLink {
         bridging = true
         vpnIp = s.ip
         Thread({ tunToRadio(FileInputStream(tunFd.fileDescriptor), tunFd) }, "tun->wifi").start()
-        log("🔌 VPN köprüsü başladı")
+        log(loc("🔌 VPN köprüsü başladı", "🔌 VPN bridge started"))
     }
 
     private fun startLinkThreads(s: Session, gen: Int) {
@@ -191,7 +191,7 @@ object WifiLink {
             generation++
             s = session ?: return
         }
-        log("⚠️ Bağlantı koptu: $reason")
+        log(loc("⚠️ Bağlantı koptu: $reason", "⚠️ Connection lost: $reason"))
         if (!usbDetached) {
             try { s.radio.transmit(Ieee80211.deauth(s.me, s.bssid), ack = true, pid = 0) } catch (_: Exception) {}
         }
@@ -265,7 +265,7 @@ object WifiLink {
             }
             if (dstMac == null) continue
             if (sendEth(s, dstMac, Net.ETH_IPV4, pkt)) { txPackets++; txBytes += n }
-            if (consecutiveTxErrors >= 30) linkLost("adaptör paket göndermiyor")
+            if (consecutiveTxErrors >= 30) linkLost(loc("adaptör paket göndermiyor", "adapter is not sending packets"))
         }
     }
 
@@ -320,7 +320,7 @@ object WifiLink {
         if (!Ieee80211.addr1(d).contentEquals(s.me) || !Ieee80211.addr2(d).contentEquals(s.bssid)) return
         if (st == 12 || st == 10) {
             val reason = (d[24].toInt() and 0xff) or ((d[25].toInt() and 0xff) shl 8)
-            linkLost("router bağlantıyı kesti (sebep=$reason)")
+            linkLost(loc("router bağlantıyı kesti (sebep=$reason)", "router disconnected (reason=$reason)"))
             return
         }
         if (st == 13 && d.size >= 24 + 9 && d[24].toInt() == 3) {
@@ -333,7 +333,7 @@ object WifiLink {
                     val accept = allowBlockAck
                     s.radio.transmit(Ieee80211.addbaResponse(s.me, s.bssid, req, s.channel, accept), ack = true, pid = 0)
                     if (accept) reorder[tid] = Reorder(ssn)
-                    log(if (accept) "📦 Block Ack kabul edildi (TID $tid)" else "Block Ack reddedildi (ayar kapalı)")
+                    log(if (accept) loc("📦 Block Ack kabul edildi (TID $tid)", "📦 Block Ack accepted (TID $tid)") else loc("Block Ack reddedildi (ayar kapalı)", "Block Ack declined (setting off)"))
                 }
                 2 -> {  // DELBA: oturum bitti
                     val param = (d[26].toInt() and 0xff) or ((d[27].toInt() and 0xff) shl 8)
@@ -373,14 +373,14 @@ object WifiLink {
     private fun handleEapol(s: Session, eapol: ByteArray) {
         val k = Wpa2.KeyFrame.parse(eapol) ?: return
         if (k.isPairwise || !k.hasAck || !k.hasMic) return
-        if (!k.verifyMic(s.ptk.kck)) { log("⚠️ Grup anahtarı mesajının MIC'i hatalı"); return }
+        if (!k.verifyMic(s.ptk.kck)) { log(loc("⚠️ Grup anahtarı mesajının MIC'i hatalı", "⚠️ Bad MIC on group key message")); return }
         val kd = Wpa2.aesUnwrap(s.ptk.kek, k.keyData) ?: return
         val (id, gtk) = Wpa2.extractGtk(kd) ?: return
-        try { s.radio.installGroupKey(id, gtk) } catch (e: Exception) { log("GTK yüklenemedi: ${e.message}"); return }
+        try { s.radio.installGroupKey(id, gtk) } catch (e: Exception) { log(loc("GTK yüklenemedi: ${e.message}", "Could not install GTK: ${e.message}")); return }
         val reply = Wpa2.buildKeyFrame(k.version, 0x0302, k.replayCounter, ByteArray(32), ByteArray(0), s.ptk.kck)
         s.radio.transmit(Wpa2.eapolDataFrame(s.me, s.bssid, reply, s.channel).also { it[1] = 0x41 },
             ack = true, pid = 0, encryptWcid = s.radio.apWcid)
-        log("🔑 Grup anahtarı yenilendi (id=$id)")
+        log(loc("🔑 Grup anahtarı yenilendi (id=$id)", "🔑 Group key renewed (id=$id)"))
     }
 
     /** Null-data çerçevesi; pm=true → router'a "uyuyorum, paketleri beklet" der. */
@@ -437,7 +437,7 @@ object WifiLink {
             var counters: IntArray? = null
             val alive = try { s.radio.readTxStatus(); counters = s.radio.readTxCounters(); true } catch (e: Exception) { false }
             if (!alive) {
-                if (++failures >= 3) { linkLost("adaptör cevap vermiyor"); return }
+                if (++failures >= 3) { linkLost(loc("adaptör cevap vermiyor", "adapter not responding")); return }
                 continue
             }
             failures = 0

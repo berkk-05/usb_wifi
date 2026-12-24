@@ -20,11 +20,11 @@ class ScanResult(val bssidStr: String) {
     /** WPA2-Enterprise (802.1X): kullanıcı adı + şifre ister */
     val isEnterprise get() = rsn?.let { Ieee80211.chooseAkm(it) == 1 } ?: false
     val security get() = when {
-        isEnterprise -> "WPA2-Kurumsal"
-        rsn != null -> "WPA2-Kişisel"
-        wpa -> "WPA-Kişisel"
+        isEnterprise -> loc("WPA2-Kurumsal", "WPA2-Enterprise")
+        rsn != null -> loc("WPA2-Kişisel", "WPA2-Personal")
+        wpa -> loc("WPA-Kişisel", "WPA-Personal")
         privacy -> "WEP"
-        else -> "Açık"
+        else -> loc("Açık", "Open")
     }
     /** WPA2-Kişisel (PSK) ve WPA2-Kurumsal (PEAP-MSCHAPv2) desteklenir. */
     val supported get() = rsn != null
@@ -47,7 +47,7 @@ object WifiState {
     @Volatile var scanning = false
     @Volatile var vpnPermissionNeeded = false
     /** VPN'in sisteme bildirdiği alt ağın açıklaması, örn. "Otomatik (alt ağ yok)" */
-    @Volatile var vpnSourceInfo = "Otomatik"
+    @Volatile var vpnSourceInfo = loc("Otomatik", "Automatic")
     /** Telefonda şu an görünen mobil veri / dahili Wi-Fi ağları var mı */
     @Volatile var cellularAvailable = false
     @Volatile var builtinWifiAvailable = false

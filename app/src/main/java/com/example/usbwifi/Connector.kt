@@ -47,10 +47,10 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
     // ---------------- Adaptör ----------------
 
     fun openAdapter(um: UsbManager, dev: UsbDevice): Adapter {
-        val conn = um.openDevice(dev) ?: throw Exception("openDevice başarısız")
+        val conn = um.openDevice(dev) ?: throw Exception(loc("openDevice başarısız", "openDevice failed"))
         val intf = dev.getInterface(0)
         try {
-            if (!conn.claimInterface(intf, true)) throw Exception("claimInterface başarısız")
+            if (!conn.claimInterface(intf, true)) throw Exception(loc("claimInterface başarısız", "claimInterface failed"))
             val eps = (0 until intf.endpointCount).map { intf.getEndpoint(it) }
             val epIn = eps.first { it.direction == UsbConstants.USB_DIR_IN && it.type == UsbConstants.USB_ENDPOINT_XFER_BULK }
             // Linux: ilk bulk OUT endpoint'i AC_VO kuyruğuna (yönetim çerçeveleri) atanır
@@ -58,13 +58,13 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
             val hw = Rt2800Usb(conn) { log(it) }
             hw.waitCsrReady()
             val fw = ctx.assets.open("rt2870.bin").use { it.readBytes() }
-            hw.checkFirmware(fw)?.let { throw Exception("Firmware geçersiz: $it") }
+            hw.checkFirmware(fw)?.let { throw Exception(loc("Firmware geçersiz: $it", "Invalid firmware: $it")) }
             hw.loadFirmware(fw)
             val ee = hw.readEeprom()
             val radio = Rt3572(hw, conn, epIn, epOut, ee) { log(it) }
             radio.enableRadio()
             WifiState.mac = radio.mac.joinToString(":") { "%02X".format(it.toInt() and 0xff) }
-            log("✅ Adaptör hazır (MAC ${WifiState.mac})")
+            log(loc("✅ Adaptör hazır (MAC ${WifiState.mac})", "✅ Adapter ready (MAC ${WifiState.mac})"))
             return Adapter(conn, intf, radio)
         } catch (e: Exception) {
             try { conn.releaseInterface(intf); conn.close() } catch (_: Exception) {}
@@ -157,7 +157,7 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
     private fun sendAndWait(radio: Rt3572, frame: ByteArray, tries: Int, waitMs: Int,
                             match: (ByteArray) -> Boolean): ByteArray? {
         for (i in 1..tries) {
-            if (isCancelled()) throw JoinException(JoinException.Kind.CANCELLED, "İptal edildi")
+            if (isCancelled()) throw JoinException(JoinException.Kind.CANCELLED, loc("İptal edildi", "Cancelled"))
             radio.transmit(frame, ack = true, pid = 0)
             val end = System.currentTimeMillis() + waitMs
             while (System.currentTimeMillis() < end) {
@@ -175,28 +175,28 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
                                 cred: EapCredentials): Triple<ByteArray, List<ByteArray>, String?> {
         val peap = PeapClient(cred, { log(it) }) { e ->
             android.net.ssl.SSLEngines.exportKeyingMaterial(e, "client EAP encryption", null, 64)
-                ?: throw EapAuthException(false, "TLS anahtarı alınamadı (bu Android sürümü desteklemiyor)")
+                ?: throw EapAuthException(false, loc("TLS anahtarı alınamadı (bu Android sürümü desteklemiyor)", "Could not get TLS key (not supported on this Android version)"))
         }
         val pending = ArrayList<ByteArray>()
         fun sendEapol(type: Int, body: ByteArray) {
             val e = byteArrayOf(1, type.toByte(), (body.size ushr 8).toByte(), body.size.toByte()) + body
             radio.transmit(Wpa2.eapolDataFrame(me, bssid, e, channel), ack = true, pid = 0)
         }
-        log("  802.1X kimlik doğrulama (PEAP-MSCHAPv2)…")
+        log(loc("  802.1X kimlik doğrulama (PEAP-MSCHAPv2)…", "  802.1X authentication (PEAP-MSCHAPv2)…"))
         sendEapol(1, ByteArray(0))                       // EAPOL-Start
         var lastRx = System.currentTimeMillis()
         var starts = 1
         val t0 = lastRx
         while (!peap.done) {
-            if (isCancelled()) throw JoinException(JoinException.Kind.CANCELLED, "İptal edildi")
+            if (isCancelled()) throw JoinException(JoinException.Kind.CANCELLED, loc("İptal edildi", "Cancelled"))
             val now = System.currentTimeMillis()
             if (now - t0 > 30_000 || now - lastRx > 8_000)
-                throw JoinException(JoinException.Kind.TIMEOUT, "Kimlik doğrulama sunucusu cevap vermedi")
+                throw JoinException(JoinException.Kind.TIMEOUT, loc("Kimlik doğrulama sunucusu cevap vermedi", "Authentication server did not respond"))
             if (now - lastRx > 2_500 && starts < 3 && !peapStarted(peap)) { sendEapol(1, ByteArray(0)); starts++; lastRx = now }
             for (f in radio.receive(50)) {
                 val d = f.data
                 if (isDeauthFor(d, me, bssid))
-                    throw JoinException(JoinException.Kind.REJECTED, "Router bağlantıyı kesti (${le16(d, 24)})")
+                    throw JoinException(JoinException.Kind.REJECTED, loc("Router bağlantıyı kesti (${le16(d, 24)})", "Router disconnected (${le16(d, 24)})"))
                 val e = Wpa2.extractEapol(d, me) ?: continue
                 if (e.size < 4) continue
                 when (e[1].toInt()) {
@@ -206,7 +206,7 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
                         val resp = try { peap.handle(e.copyOfRange(4, 4 + len)) } catch (x: EapAuthException) {
                             radio.transmit(Ieee80211.deauth(me, bssid), ack = true, pid = 0)
                             throw JoinException(if (x.wrongPassword) JoinException.Kind.WRONG_PASSWORD
-                                                else JoinException.Kind.REJECTED, x.message ?: "Kimlik doğrulama başarısız")
+                                                else JoinException.Kind.REJECTED, x.message ?: loc("Kimlik doğrulama başarısız", "Authentication failed"))
                         }
                         if (resp != null) sendEapol(0, resp)
                     }
@@ -224,31 +224,31 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
     fun join(radio: Rt3572, t: ScanResult, pmkIn: ByteArray, eap: EapCredentials? = null): JoinResult {
         val me = radio.mac
         val bssid = t.bssid
-        val rsn = t.rsn ?: throw JoinException(JoinException.Kind.REJECTED, "Desteklenmeyen güvenlik")
-        if (t.isEnterprise && eap == null) throw JoinException(JoinException.Kind.WRONG_PASSWORD, "Kurumsal ağ: kullanıcı adı gerekli")
+        val rsn = t.rsn ?: throw JoinException(JoinException.Kind.REJECTED, loc("Desteklenmeyen güvenlik", "Unsupported security"))
+        if (t.isEnterprise && eap == null) throw JoinException(JoinException.Kind.WRONG_PASSWORD, loc("Kurumsal ağ: kullanıcı adı gerekli", "Enterprise network: username required"))
         if (rsn.size >= 2) {   // yönetim çerçevesi koruması zorunluysa (MFP) bağlanamayız
             val caps = rsn.copyOfRange(rsn.size - 2, rsn.size)
             if (Ieee80211.akmSuites(rsn).isNotEmpty() && (caps[0].toInt() and 0x40) != 0)
-                log("  Uyarı: router yönetim çerçevesi koruması (802.11w) istiyor olabilir")
+                log(loc("  Uyarı: router yönetim çerçevesi koruması (802.11w) istiyor olabilir", "  Warning: router may require management frame protection (802.11w)"))
         }
-        log("— Bağlanılıyor: \"${t.ssid}\" kanal ${t.channel} (${Ieee80211.describeRsn(rsn)}) —")
+        log(loc("— Bağlanılıyor: \"${t.ssid}\" kanal ${t.channel} (${Ieee80211.describeRsn(rsn)}) —", "— Connecting: \"${t.ssid}\" channel ${t.channel} (${Ieee80211.describeRsn(rsn)}) —"))
         radio.setChannel(t.channel)
         radio.receive(5)
 
         // 1) Authentication (Open System)
         val auth = sendAndWait(radio, Ieee80211.authRequest(me, bssid, t.channel), 4, 300) {
             isMgmtFrom(it, 11, me, bssid)
-        } ?: throw JoinException(JoinException.Kind.TIMEOUT, "Router cevap vermedi")
+        } ?: throw JoinException(JoinException.Kind.TIMEOUT, loc("Router cevap vermedi", "Router did not respond"))
         val authStatus = le16(auth, 28)
-        if (authStatus != 0) throw JoinException(JoinException.Kind.REJECTED, "Kimlik doğrulama reddedildi ($authStatus)")
+        if (authStatus != 0) throw JoinException(JoinException.Kind.REJECTED, loc("Kimlik doğrulama reddedildi ($authStatus)", "Authentication rejected ($authStatus)"))
 
         // 2) Association (router 802.11n + WMM destekliyorsa HT olarak)
         val wantHt = t.htCap != null && t.wmm && NetworkStore.htFor(ctx, t.ssid)
         val assoc = sendAndWait(radio, Ieee80211.assocRequest(me, bssid, t.ssid, t.channel, rsn, wantHt, wantHt), 4, 300) {
             isMgmtFrom(it, 1, me, bssid)
-        } ?: throw JoinException(JoinException.Kind.TIMEOUT, "İlişkilendirme cevabı gelmedi")
+        } ?: throw JoinException(JoinException.Kind.TIMEOUT, loc("İlişkilendirme cevabı gelmedi", "No association response"))
         val assocStatus = le16(assoc, 26)
-        if (assocStatus != 0) throw JoinException(JoinException.Kind.REJECTED, "Router bağlantıyı reddetti ($assocStatus)")
+        if (assocStatus != 0) throw JoinException(JoinException.Kind.REJECTED, loc("Router bağlantıyı reddetti ($assocStatus)", "Router rejected the connection ($assocStatus)"))
         val ies = Ieee80211.parseIes(assoc, 30)
         val apHtCap = ies[45]
         var respWmm = false
@@ -262,8 +262,8 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
         val htOn = wantHt && apHtCap != null && respWmm
         val sgi = htOn && (apHtCap!![0].toInt() and 0x20) != 0
         val streams = if (htOn && apHtCap!!.size >= 5 && apHtCap[4].toInt() != 0) 2 else 1
-        log("  İlişkilendirildi (AID=${le16(assoc, 28) and 0x3fff}, " +
-            (if (htOn) "802.11n, $streams akış${if (sgi) ", SGI" else ""}" else "802.11g") + ")")
+        log(loc("  İlişkilendirildi (AID=${le16(assoc, 28) and 0x3fff}, ", "  Associated (AID=${le16(assoc, 28) and 0x3fff}, ") +
+            (if (htOn) loc("802.11n, $streams akış${if (sgi) ", SGI" else ""}", "802.11n, $streams stream(s)${if (sgi) ", SGI" else ""}") else "802.11g") + ")")
         radio.setBssid(bssid)
         radio.addStation(bssid, radio.apWcid)
 
@@ -285,7 +285,7 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
         val t0 = System.currentTimeMillis()
         val queued = ArrayDeque(pending)
         while (msg3 == null && System.currentTimeMillis() - t0 < 6000) {
-            if (isCancelled()) throw JoinException(JoinException.Kind.CANCELLED, "İptal edildi")
+            if (isCancelled()) throw JoinException(JoinException.Kind.CANCELLED, loc("İptal edildi", "Cancelled"))
             val batch: List<ByteArray?> = if (queued.isNotEmpty()) listOf(null) else radio.receive(50).map { it.data }
             for (d0 in batch) {
                 val k: Wpa2.KeyFrame
@@ -294,8 +294,8 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
                 } else {
                     val d = d0
                     if (isDeauthFor(d, me, bssid)) {
-                        if (msg1 != null && eap == null) throw JoinException(JoinException.Kind.WRONG_PASSWORD, "Şifre yanlış olabilir")
-                        throw JoinException(JoinException.Kind.REJECTED, "Router bağlantıyı kesti (${le16(d, 24)})")
+                        if (msg1 != null && eap == null) throw JoinException(JoinException.Kind.WRONG_PASSWORD, loc("Şifre yanlış olabilir", "Password may be wrong"))
+                        throw JoinException(JoinException.Kind.REJECTED, loc("Router bağlantıyı kesti (${le16(d, 24)})", "Router disconnected (${le16(d, 24)})"))
                     }
                     k = Wpa2.extractEapol(d, me)?.let { Wpa2.KeyFrame.parse(it) } ?: continue
                 }
@@ -311,15 +311,15 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
         }
         if (msg3 == null) {
             radio.transmit(Ieee80211.deauth(me, bssid), ack = true, pid = 0)
-            if (msg1 != null && eap != null) throw JoinException(JoinException.Kind.REJECTED, "Anahtar el sıkışması tamamlanamadı")
-            if (msg1 != null) throw JoinException(JoinException.Kind.WRONG_PASSWORD, "Şifre yanlış")
-            throw JoinException(JoinException.Kind.TIMEOUT, "Router el sıkışmayı başlatmadı")
+            if (msg1 != null && eap != null) throw JoinException(JoinException.Kind.REJECTED, loc("Anahtar el sıkışması tamamlanamadı", "Key handshake did not complete"))
+            if (msg1 != null) throw JoinException(JoinException.Kind.WRONG_PASSWORD, loc("Şifre yanlış", "Wrong password"))
+            throw JoinException(JoinException.Kind.TIMEOUT, loc("Router el sıkışmayı başlatmadı", "Router did not start the handshake"))
         }
         val p = ptk!!
         if (!msg3.verifyMic(p.kck)) {
             radio.transmit(Ieee80211.deauth(me, bssid), ack = true, pid = 0)
-            if (eap != null) throw JoinException(JoinException.Kind.REJECTED, "Anahtar doğrulanamadı (MSK uyuşmuyor)")
-            throw JoinException(JoinException.Kind.WRONG_PASSWORD, "Şifre yanlış")
+            if (eap != null) throw JoinException(JoinException.Kind.REJECTED, loc("Anahtar doğrulanamadı (MSK uyuşmuyor)", "Key verification failed (MSK mismatch)"))
+            throw JoinException(JoinException.Kind.WRONG_PASSWORD, loc("Şifre yanlış", "Wrong password"))
         }
         var gtk: Pair<Int, ByteArray>? = null
         if (msg3.isEncrypted) Wpa2.aesUnwrap(p.kek, msg3.keyData)?.let { gtk = Wpa2.extractGtk(it) }
@@ -328,14 +328,14 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
         radio.transmit(Wpa2.eapolDataFrame(me, bssid, m4, t.channel), ack = true, pid = 0)
         radio.installPairwiseKey(p.tk)
         gtk?.let { (id, g) -> radio.installGroupKey(id, g) }
-        log("  WPA2 el sıkışması tamam")
+        log(loc("  WPA2 el sıkışması tamam", "  WPA2 handshake complete"))
 
         // 3/4 tekrar gelirse 4/4'ü yeniden gönder; router atarsa hata
         val end = System.currentTimeMillis() + 500
         while (System.currentTimeMillis() < end) {
             for (f in radio.receive(50)) {
                 val d = f.data
-                if (isDeauthFor(d, me, bssid)) throw JoinException(JoinException.Kind.REJECTED, "Router bağlantıyı kesti")
+                if (isDeauthFor(d, me, bssid)) throw JoinException(JoinException.Kind.REJECTED, loc("Router bağlantıyı kesti", "Router disconnected"))
                 val k = Wpa2.extractEapol(d, me)?.let { Wpa2.KeyFrame.parse(it) }
                 if (k != null && k.hasInstall && k.hasMic) {
                     val m4b = Wpa2.buildKeyFrame(k.version, 0x030a, k.replayCounter, ByteArray(32), ByteArray(0), p.kck)
@@ -352,10 +352,10 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
                      handler: (Net.EthPacket) -> Boolean): Boolean {
         val end = System.currentTimeMillis() + ms
         while (System.currentTimeMillis() < end) {
-            if (isCancelled()) throw JoinException(JoinException.Kind.CANCELLED, "İptal edildi")
+            if (isCancelled()) throw JoinException(JoinException.Kind.CANCELLED, loc("İptal edildi", "Cancelled"))
             for (f in radio.receive(30)) {
                 val d = f.data
-                if (isDeauthFor(d, me, bssid)) throw JoinException(JoinException.Kind.REJECTED, "Router bağlantıyı kesti")
+                if (isDeauthFor(d, me, bssid)) throw JoinException(JoinException.Kind.REJECTED, loc("Router bağlantıyı kesti", "Router disconnected"))
                 if (d.size < 24 || Ieee80211.frameType(d) != 2) continue
                 val pkt = Net.parseDataFrame(d) ?: continue
                 if (pkt.ethertype == Net.ETH_ARP && myIp != null && pkt.payload.size >= 28 &&
@@ -387,7 +387,7 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
             }
             if (offer != null) break
         }
-        val o = offer ?: throw JoinException(JoinException.Kind.NO_IP, "IP adresi alınamadı")
+        val o = offer ?: throw JoinException(JoinException.Kind.NO_IP, loc("IP adresi alınamadı", "Could not get an IP address"))
         var ack: Net.DhcpInfo? = null
         for (attempt in 1..3) {
             send(Ieee80211.BROADCAST, Net.ETH_IPV4,
@@ -399,10 +399,10 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
             }
             if (ack != null) break
         }
-        val a = ack ?: throw JoinException(JoinException.Kind.NO_IP, "IP adresi alınamadı")
-        if (a.type == 6) throw JoinException(JoinException.Kind.NO_IP, "DHCP sunucusu isteği reddetti")
-        val gw = a.router ?: throw JoinException(JoinException.Kind.NO_IP, "Ağ geçidi bilgisi yok")
-        log("  IP ${Net.ipToString(a.yiaddr)}, ağ geçidi ${Net.ipToString(gw)}")
+        val a = ack ?: throw JoinException(JoinException.Kind.NO_IP, loc("IP adresi alınamadı", "Could not get an IP address"))
+        if (a.type == 6) throw JoinException(JoinException.Kind.NO_IP, loc("DHCP sunucusu isteği reddetti", "DHCP server rejected the request"))
+        val gw = a.router ?: throw JoinException(JoinException.Kind.NO_IP, loc("Ağ geçidi bilgisi yok", "No gateway information"))
+        log(loc("  IP ${Net.ipToString(a.yiaddr)}, ağ geçidi ${Net.ipToString(gw)}", "  IP ${Net.ipToString(a.yiaddr)}, gateway ${Net.ipToString(gw)}"))
 
         var gwMac: ByteArray? = null
         for (attempt in 1..3) {
@@ -414,7 +414,7 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
             }
             if (gwMac != null) break
         }
-        val gm = gwMac ?: throw JoinException(JoinException.Kind.NO_IP, "Ağ geçidine ulaşılamadı")
+        val gm = gwMac ?: throw JoinException(JoinException.Kind.NO_IP, loc("Ağ geçidine ulaşılamadı", "Gateway unreachable"))
         return DhcpResult(a.yiaddr, a.mask ?: byteArrayOf(-1, -1, -1, 0), gw, gm, a.dns)
     }
 }

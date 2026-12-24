@@ -162,8 +162,8 @@ object Ieee80211 {
             val pw = (0 until pc).map { suite(rsn, p + it * 4) }; p += pc * 4
             val ac = (rsn[p].toInt() and 0xff) or ((rsn[p + 1].toInt() and 0xff) shl 8); p += 2
             val ak = (0 until ac).map { akm(rsn, p + it * 4) }
-            "grup=$g ikili=${pw.joinToString("/")} akm=${ak.joinToString("/")}"
-        } catch (e: Exception) { "çözülemedi" }
+            loc("grup=$g ikili=${pw.joinToString("/")} akm=${ak.joinToString("/")}", "group=$g pairwise=${pw.joinToString("/")} akm=${ak.joinToString("/")}")
+        } catch (e: Exception) { loc("çözülemedi", "could not parse") }
     }
 
     // ---------------- Çözümleme ----------------

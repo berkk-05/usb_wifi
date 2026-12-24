@@ -76,15 +76,15 @@ class PeapClient(
         val len = minOf(be16(eap, 2), eap.size)
         when (code) {
             EAP_SUCCESS -> {
-                if (!tunnelUp) throw EapAuthException(false, "Sunucu tünel kurulmadan başarı bildirdi")
-                if (!phase2Ok) log("  Uyarı: iç doğrulama sonucu (TLV) gelmeden EAP-Success alındı")
+                if (!tunnelUp) throw EapAuthException(false, loc("Sunucu tünel kurulmadan başarı bildirdi", "Server reported success before the tunnel was set up"))
+                if (!phase2Ok) log(loc("  Uyarı: iç doğrulama sonucu (TLV) gelmeden EAP-Success alındı", "  Warning: got EAP-Success before the inner result (TLV)"))
                 msk = exporter(engine!!)
-                log("  EAP başarılı (MSK ${msk!!.size} bayt)")
+                log(loc("  EAP başarılı (MSK ${msk!!.size} bayt)", "  EAP success (MSK ${msk!!.size} bytes)"))
                 return null
             }
             EAP_FAILURE -> throw EapAuthException(mschapFailed,
-                if (mschapFailed) "Kullanıcı adı veya şifre yanlış" else
-                    certError ?: if (tunnelUp) "Sunucu girişi reddetti" else "Sunucu kimlik doğrulamayı reddetti")
+                if (mschapFailed) loc("Kullanıcı adı veya şifre yanlış", "Wrong username or password") else
+                    certError ?: if (tunnelUp) loc("Sunucu girişi reddetti", "Server rejected the login") else loc("Sunucu kimlik doğrulamayı reddetti", "Server rejected authentication"))
             EAP_REQUEST -> {}
             else -> return null
         }
@@ -95,13 +95,13 @@ class PeapClient(
         val resp = when (type) {
             T_IDENTITY -> {
                 val outer = cred.anonIdentity.ifEmpty { cred.identity }
-                log("  EAP kimlik: $outer")
+                log(loc("  EAP kimlik: $outer", "  EAP identity: $outer"))
                 response(id, T_IDENTITY, outer.toByteArray(Charsets.UTF_8))
             }
             T_NOTIFICATION -> response(id, T_NOTIFICATION, ByteArray(0))
             T_PEAP -> peap(id, data)
             else -> {
-                log("  Sunucu EAP türü $type önerdi → PEAP istendi")
+                log(loc("  Sunucu EAP türü $type önerdi → PEAP istendi", "  Server proposed EAP type $type → requested PEAP"))
                 response(id, T_NAK, byteArrayOf(T_PEAP.toByte()))
             }
         }
@@ -140,7 +140,7 @@ class PeapClient(
         if (data.isEmpty()) return peapResp(id, 0, ByteArray(0))
         val flags = data[0].toInt() and 0xff
         if ((flags and F_START) != 0) {
-            log("  PEAP başladı (sunucu sürümü ${flags and 7}), TLS el sıkışması…")
+            log(loc("  PEAP başladı (sunucu sürümü ${flags and 7}), TLS el sıkışması…", "  PEAP started (server version ${flags and 7}), TLS handshake…"))
             startTls()
             outQueue = pump(ByteArray(0)); outPos = 0
             return sendNextFragment(id)
@@ -164,17 +164,17 @@ class PeapClient(
     private inner class PinTrustManager : X509TrustManager {
         override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
         override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
-            val leaf = chain?.firstOrNull() ?: throw CertificateException("Sertifika yok")
+            val leaf = chain?.firstOrNull() ?: throw CertificateException(loc("Sertifika yok", "No certificate"))
             val fp = hex(MessageDigest.getInstance("SHA-256").digest(leaf.encoded))
             serverCertSha256 = fp
-            log("  Sunucu sertifikası: ${leaf.subjectX500Principal.name}")
-            log("    SHA-256 ${fp.take(16)}…  geçerlilik ${leaf.notAfter}")
+            log(loc("  Sunucu sertifikası: ${leaf.subjectX500Principal.name}", "  Server certificate: ${leaf.subjectX500Principal.name}"))
+            log(loc("    SHA-256 ${fp.take(16)}…  geçerlilik ${leaf.notAfter}", "    SHA-256 ${fp.take(16)}…  valid until ${leaf.notAfter}"))
             val pin = cred.certPin
             if (cred.pinCert && pin != null && !pin.equals(fp, ignoreCase = true)) {
-                certError = "Sunucu sertifikası değişti (sahte ağ olabilir)"
+                certError = loc("Sunucu sertifikası değişti (sahte ağ olabilir)", "Server certificate changed (could be a fake network)")
                 throw CertificateException(certError)
             }
-            if (cred.pinCert && pin == null) log("    İlk bağlantı: sertifika kaydedilecek")
+            if (cred.pinCert && pin == null) log(loc("    İlk bağlantı: sertifika kaydedilecek", "    First connection: certificate will be saved"))
         }
         override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
     }
@@ -231,7 +231,7 @@ class PeapClient(
                     e.handshakeStatus == SSLEngineResult.HandshakeStatus.NOT_HANDSHAKING) break
             }
         } catch (ex: SSLException) {
-            throw EapAuthException(false, certError ?: "TLS hatası: ${ex.message}")
+            throw EapAuthException(false, certError ?: loc("TLS hatası: ${ex.message}", "TLS error: ${ex.message}"))
         }
         if (!tunnelUp && e.handshakeStatus == SSLEngineResult.HandshakeStatus.NOT_HANDSHAKING && e.session.isValid &&
             e.session.protocol != "NONE") onTunnelUp()
@@ -246,7 +246,7 @@ class PeapClient(
         if (tunnelUp) return
         tunnelUp = true
         val s = engine!!.session
-        log("  TLS tüneli kuruldu (${s.protocol}, ${s.cipherSuite})")
+        log(loc("  TLS tüneli kuruldu (${s.protocol}, ${s.cipherSuite})", "  TLS tunnel established (${s.protocol}, ${s.cipherSuite})"))
     }
 
     private fun wrapApp(data: ByteArray): ByteArray {
@@ -271,7 +271,7 @@ class PeapClient(
         val full = p.size >= 4 && c0 in 1..4 && be16(p, 2) == p.size && (p.size == 4 || c0 != EAP_REQUEST ||
             (p[4].toInt() and 0xff) == T_TLV)
         if (full && (c0 == EAP_SUCCESS || c0 == EAP_FAILURE)) {
-            log("  İç EAP ${if (c0 == EAP_SUCCESS) "başarı" else "başarısız"}")
+            log(loc("  İç EAP ${if (c0 == EAP_SUCCESS) "başarı" else "başarısız"}", "  Inner EAP ${if (c0 == EAP_SUCCESS) "success" else "failure"}"))
             if (c0 == EAP_FAILURE) mschapFailed = true else phase2Ok = true
             return null
         }
@@ -283,10 +283,10 @@ class PeapClient(
             if (full) response(id, t, d) else byteArrayOf(t.toByte()) + d
 
         return when (type) {
-            T_IDENTITY -> { log("  İç kimlik: ${cred.identity}"); reply(T_IDENTITY, cred.identity.toByteArray(Charsets.UTF_8)) }
+            T_IDENTITY -> { log(loc("  İç kimlik: ${cred.identity}", "  Inner identity: ${cred.identity}")); reply(T_IDENTITY, cred.identity.toByteArray(Charsets.UTF_8)) }
             T_MSCHAPV2 -> mschap(data)?.let { reply(T_MSCHAPV2, it) }
             T_TLV -> tlv(id, data)
-            else -> { log("  İç EAP türü $type desteklenmiyor → MSCHAPv2 istendi"); reply(T_NAK, byteArrayOf(T_MSCHAPV2.toByte())) }
+            else -> { log(loc("  İç EAP türü $type desteklenmiyor → MSCHAPv2 istendi", "  Inner EAP type $type not supported → requested MSCHAPv2")); reply(T_NAK, byteArrayOf(T_MSCHAPV2.toByte())) }
         }
     }
 
@@ -302,7 +302,7 @@ class PeapClient(
                 val name = cred.identity.toByteArray(Charsets.UTF_8)
                 val value = peerChallenge + ByteArray(8) + ntResponse + byteArrayOf(0)
                 val msLen = 4 + 1 + value.size + name.size
-                log("  MSCHAPv2 yanıtı gönderiliyor")
+                log(loc("  MSCHAPv2 yanıtı gönderiliyor", "  Sending MSCHAPv2 response"))
                 return byteArrayOf(2, msId, (msLen ushr 8).toByte(), msLen.toByte(), value.size.toByte()) + value + name
             }
             3 -> { // Success
@@ -310,13 +310,13 @@ class PeapClient(
                 val expected = Mschapv2.authenticatorResponse(cred.password, ntResponse, peerChallenge, authChallenge, cred.identity)
                 val got = Regex("S=[0-9A-Fa-f]{40}").find(msg)?.value?.uppercase()?.replace("S=", "S=")
                 if (got == null || !got.equals(expected, ignoreCase = true))
-                    throw EapAuthException(false, "Sunucu kimliği doğrulanamadı (MSCHAPv2 yanıtı hatalı)")
-                log("  MSCHAPv2 başarılı, sunucu doğrulandı")
+                    throw EapAuthException(false, loc("Sunucu kimliği doğrulanamadı (MSCHAPv2 yanıtı hatalı)", "Could not verify the server (bad MSCHAPv2 response)"))
+                log(loc("  MSCHAPv2 başarılı, sunucu doğrulandı", "  MSCHAPv2 succeeded, server verified"))
                 return byteArrayOf(3)
             }
             4 -> { // Failure
                 val msg = String(d, minOf(4, d.size), maxOf(0, d.size - 4), Charsets.US_ASCII)
-                log("  MSCHAPv2 reddedildi: $msg")
+                log(loc("  MSCHAPv2 reddedildi: $msg", "  MSCHAPv2 rejected: $msg"))
                 mschapFailed = true
                 return byteArrayOf(4)
             }
@@ -333,13 +333,13 @@ class PeapClient(
             if (p + 4 + l > d.size) break
             when (t) {
                 3 -> if (l >= 2) result = be16(d, p + 4)
-                12 -> log("  Uyarı: sunucu crypto-binding TLV istedi (desteklenmiyor, reddedilebilir)")
+                12 -> log(loc("  Uyarı: sunucu crypto-binding TLV istedi (desteklenmiyor, reddedilebilir)", "  Warning: server asked for crypto-binding TLV (not supported, may be rejected)"))
             }
             p += 4 + l
         }
         val ok = result == 1 && !mschapFailed
         if (ok) phase2Ok = true
-        log("  TLV sonucu: ${if (result == 1) "başarılı" else "başarısız ($result)"}")
+        log(loc("  TLV sonucu: ${if (result == 1) "başarılı" else "başarısız ($result)"}", "  TLV result: ${if (result == 1) "success" else "failure ($result)"}"))
         val body = byteArrayOf(0x80.toByte(), 0x03, 0x00, 0x02, 0x00, (if (ok) 1 else 2).toByte())
         return response(id, T_TLV, body)
     }

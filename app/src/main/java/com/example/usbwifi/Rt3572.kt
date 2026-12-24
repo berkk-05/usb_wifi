@@ -142,9 +142,9 @@ class Rt3572(
             mac[i * 2] = (ee[EE_MAC_ADDR_0 + i] and 0xff).toByte()
             mac[i * 2 + 1] = ((ee[EE_MAC_ADDR_0 + i] ushr 8) and 0xff).toByte()
         }
-        log("Anten: TX=$txChainNum RX=$rxChainNum, harici LNA 2G=$extLnaBg 5G=$extLnaA, " +
+        log(loc("Anten: TX=$txChainNum RX=$rxChainNum, harici LNA 2G=$extLnaBg 5G=$extLnaA, ", "Antenna: TX=$txChainNum RX=$rxChainNum, external LNA 2G=$extLnaBg 5G=$extLnaA, ") +
             "BT=$btCoexist, freqOffset=$freqOffset, txmixer=$txmixerGain24g/$txmixerGain5g")
-        if (btCoexist) log("⚠️ BT coexist bayrağı açık — bu yol test edilmedi")
+        if (btCoexist) log(loc("⚠️ BT coexist bayrağı açık — bu yol test edilmedi", "⚠️ BT coexist flag set — this path is untested"))
     }
 
     // ---------------- Yardımcılar ----------------
@@ -173,7 +173,7 @@ class Rt3572(
             val reg = rr(offset)
             if ((reg and mask) == 0) return reg
         }
-        throw Rt2800Usb.HwException("$what meşgul kaldı")
+        throw Rt2800Usb.HwException(loc("$what meşgul kaldı", "$what stayed busy"))
     }
 
     fun bbpW(word: Int, value: Int) {
@@ -250,7 +250,7 @@ class Rt3572(
         // rt2800_enable_radio
         waitWpdmaReady()
         initRegisters()
-        log("MAC register'ları hazır")
+        log(loc("MAC register'ları hazır", "MAC registers ready"))
 
         waitBbpRfReady()
         wr(H2M_BBP_AGENT, 0)
@@ -261,9 +261,9 @@ class Rt3572(
 
         waitBbpReady()
         initBbp()
-        log("BBP hazır")
+        log(loc("BBP hazır", "BBP ready"))
         initRfcsr()
-        log("RF hazır (bw20 kalibrasyonu=0x%02x, bw40=0x%02x)".format(calibrationBw20, calibrationBw40))
+        log(loc("RF hazır (bw20 kalibrasyonu=0x%02x, bw40=0x%02x)", "RF ready (bw20 calibration=0x%02x, bw40=0x%02x)").format(calibrationBw20, calibrationBw40))
 
         Thread.sleep(1)
         hw.mcuRequest(MCU_CURRENT, 0, 0, 0)
@@ -307,14 +307,14 @@ class Rt3572(
             if (gf(reg, WPDMA_GLO_CFG_TX_DMA_BUSY) == 0 && gf(reg, WPDMA_GLO_CFG_RX_DMA_BUSY) == 0) return
             Thread.sleep(10)
         }
-        throw Rt2800Usb.HwException("WPDMA TX/RX meşgul [0x%08x]".format(reg))
+        throw Rt2800Usb.HwException(loc("WPDMA TX/RX meşgul [0x%08x]", "WPDMA TX/RX busy [0x%08x]").format(reg))
     }
 
     private fun waitBbpRfReady() {
         repeat(Rt2800Usb.REGISTER_BUSY_COUNT) {
             if (gf(rr(MAC_STATUS_CFG), MAC_STATUS_CFG_BBP_RF_BUSY) == 0) return
         }
-        throw Rt2800Usb.HwException("BBP/RF register erişimi başarısız")
+        throw Rt2800Usb.HwException(loc("BBP/RF register erişimi başarısız", "BBP/RF register access failed"))
     }
 
     private fun waitBbpReady() {
@@ -324,11 +324,11 @@ class Rt3572(
         repeat(Rt2800Usb.REGISTER_BUSY_COUNT) {
             val v = bbpR(0)
             if (v != 0xff && v != 0x00) {
-                log("BBP versiyonu: 0x%02x".format(v))
+                log(loc("BBP versiyonu: 0x%02x", "BBP version: 0x%02x").format(v))
                 return
             }
         }
-        throw Rt2800Usb.HwException("BBP register erişimi başarısız")
+        throw Rt2800Usb.HwException(loc("BBP register erişimi başarısız", "BBP register access failed"))
     }
 
     /** rt2800usb_init_registers (drv_init_registers) */
@@ -642,7 +642,7 @@ class Rt3572(
         configAnt()
         if (currentChannel != 0) setChannel(currentChannel)
         configFilter()
-        log(if (on) "🌙 Tasarruf modu: tek anten zinciri, komşu ağlar filtreleniyor" else "☀️ Tasarruf modu kapandı")
+        log(if (on) loc("🌙 Tasarruf modu: tek anten zinciri, komşu ağlar filtreleniyor", "🌙 Power saving: single antenna chain, filtering nearby networks") else loc("☀️ Tasarruf modu kapandı", "☀️ Power saving off"))
     }
 
     private fun setMacAddress() {
@@ -851,7 +851,7 @@ class Rt3572(
     /** rt2800_config (kanal değişimi): lna_gain + config_channel (yalnızca 20 MHz) */
     fun setChannel(channel: Int) {
         val idx = RF_VALS_3X.indexOfFirst { it[0] == channel }
-        require(idx >= 0) { "Desteklenmeyen kanal $channel" }
+        require(idx >= 0) { loc("Desteklenmeyen kanal $channel", "Unsupported channel $channel") }
         val rf = RF_VALS_3X[idx]
 
         val p1raw: Int
