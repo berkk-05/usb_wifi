@@ -435,6 +435,40 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
         return false
     }
 
+    /** ARP ile bir IP'nin MAC adresini sorar; cevap gelmezse null. senderIp = 0.0.0.0 ise ARP yoklamasıdır. */
+    private fun arpResolve(radio: Rt3572, bssid: ByteArray, channel: Int, senderIp: ByteArray, target: ByteArray,
+                           tries: Int = 3, waitMs: Int = 800): ByteArray? {
+        val me = radio.mac
+        var mac: ByteArray? = null
+        for (attempt in 1..tries) {
+            radio.transmit(Net.dataFrame(me, bssid, Ieee80211.BROADCAST, Net.ETH_ARP, Net.arpRequest(me, senderIp, target), channel),
+                true, 0, radio.apWcid)
+            pump(radio, me, bssid, channel, null, waitMs) { pkt ->
+                if (pkt.ethertype == Net.ETH_ARP && pkt.payload.size >= 28 && pkt.payload[7].toInt() == 2 &&
+                    pkt.payload.copyOfRange(14, 18).contentEquals(target)) mac = pkt.payload.copyOfRange(8, 14)
+                mac != null
+            }
+            if (mac != null) break
+        }
+        return mac
+    }
+
+    private fun windowsIcsFallback(radio: Rt3572, bssid: ByteArray, channel: Int): DhcpResult? {
+        val gw = byteArrayOf(192.toByte(), 168.toByte(), 137.toByte(), 1)
+        val me = radio.mac
+        // Windows DHCP adresleri baştan dağıtır; çakışmasın diye 200-249 aralığından MAC'e göre seç
+        var ip: ByteArray? = null
+        for (k in 0 until 5) {
+            val cand = byteArrayOf(192.toByte(), 168.toByte(), 137.toByte(), (200 + ((me[5].toInt() and 0xff) + k * 7) % 50).toByte())
+            if (arpResolve(radio, bssid, channel, ByteArray(4), cand, tries = 2, waitMs = 400) == null) { ip = cand; break }
+        }
+        val myIp = ip ?: return null
+        val gwMac = arpResolve(radio, bssid, channel, myIp, gw) ?: return null
+        log(loc("  DHCP cevabı çözülemedi; Windows internet paylaşımı bulundu, sabit IP kullanılıyor: ${Net.ipToString(myIp)}",
+            "  Could not read DHCP reply; found Windows internet sharing, using fixed IP: ${Net.ipToString(myIp)}"))
+        return DhcpResult(myIp, byteArrayOf(-1, -1, -1, 0), gw, gwMac, listOf(gw))
+    }
+
     fun dhcp(radio: Rt3572, bssid: ByteArray, channel: Int): DhcpResult {
         val me = radio.mac
         val zero = ByteArray(4)
@@ -466,6 +500,10 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
         }
         val o = offer ?: run {
             logDhcpStats()
+            // Windows "mobil etkin nokta" DHCP cevabını bazen çözemediğimiz bir grup anahtarıyla yayınlıyor.
+            // Windows İnternet Bağlantı Paylaşımı her zaman 192.168.137.1 kullanır: orada bir ağ geçidi
+            // varsa sabit IP ile devam et.
+            windowsIcsFallback(radio, bssid, channel)?.let { return it }
             throw JoinException(JoinException.Kind.NO_IP, loc("IP adresi alınamadı", "Could not get an IP address"))
         }
         var ack: Net.DhcpInfo? = null

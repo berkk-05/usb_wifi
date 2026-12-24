@@ -443,6 +443,8 @@ object WifiLink {
 
     // ---------------- Bakım: sağlık kontrolü + canlı tutma ----------------
 
+    private var arpTick = 0
+
     private fun housekeeping(s: Session, gen: Int) {
         var failures = 0
         while (linkUp && generation == gen) {
@@ -458,6 +460,9 @@ object WifiLink {
             failures = 0
             counters?.let { if (s.ht) adaptRate(it) }
             if (System.currentTimeMillis() - lastTx > 15000) sendNull(false)
+            // Ağ geçidine düzenli ARP: geçit bizim MAC adresimizi tazeler. Bazı erişim noktalarının
+            // (Windows mobil etkin nokta) yayınlarını çözemediğimiz için onların ARP sorularına cevap veremeyebiliriz.
+            if (++arpTick >= 30) { arpTick = 0; sendEth(s, Ieee80211.BROADCAST, Net.ETH_ARP, Net.arpRequest(s.me, s.ip, s.gateway)) }
         }
     }
 }
