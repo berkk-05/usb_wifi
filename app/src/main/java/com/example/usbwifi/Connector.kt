@@ -362,6 +362,15 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
     }
     private var dhcpStats = DhcpStats()
 
+    /** Grup anahtarı başka bir numarada kullanılıyorsa donanıma o numarayla da yükle. */
+    private fun applyRemap(radio: Rt3572) {
+        val (id, k) = Ccmp.remapped ?: return
+        Ccmp.remapped = null
+        try { radio.installGroupKey(id, k) } catch (_: Exception) {}
+        log(loc("  Router yayınları grup anahtarı no $id ile gönderiyor; anahtar oraya da yüklendi",
+            "  Router sends broadcasts with group key index $id; key installed there too"))
+    }
+
     private fun logDhcpStats() {
         val s = dhcpStats
         log(loc("  DHCP ayrıntı: ${s.frames} veri çerçevesi, ${s.unparsed} çözülemeyen, ${s.packets} paket, ${s.dhcpOther} başka DHCP",
@@ -384,6 +393,7 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
                 if ((d[1].toInt() and 0x40) != 0 && !f.decrypted) {
                     val sw = Ccmp.tryDecrypt(d)
                     if (sw != null) { d = sw; dhcpStats.swDecrypted++ } else dhcpStats.notDecrypted++
+                    applyRemap(radio)
                 }
                 val fc1 = d[1].toInt() and 0xff
                 val qos = (Ieee80211.frameSubtype(d) and 0x8) != 0

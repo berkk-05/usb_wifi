@@ -286,7 +286,13 @@ object WifiLink {
                 if (Ieee80211.frameType(d) != 2) continue
                 // Donanımın çözemediği korumalı çerçeve (örn. grup anahtarıyla şifreli yayın): yazılımla çöz
                 if ((d[1].toInt() and 0x40) != 0 && !f.decrypted) {
-                    d = Ccmp.tryDecrypt(d) ?: continue
+                    val sw = Ccmp.tryDecrypt(d)
+                    Ccmp.remapped?.let { (id, k) ->
+                        Ccmp.remapped = null
+                        try { s.radio.installGroupKey(id, k) } catch (_: Exception) {}
+                        log(loc("🔑 Grup anahtarı no $id olarak da yüklendi", "🔑 Group key also installed as index $id"))
+                    }
+                    d = sw ?: continue
                     swDecrypted++
                 }
                 rxRateDesc = when (f.phyMode) {

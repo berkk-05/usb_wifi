@@ -13,7 +13,17 @@ object Ccmp {
     @Volatile var tk: ByteArray? = null
     val gtk = arrayOfNulls<ByteArray>(4)
 
-    fun reset() { tk = null; for (i in gtk.indices) gtk[i] = null }
+    fun reset() { tk = null; for (i in gtk.indices) gtk[i] = null; remapped = null }
+
+    /**
+     * Bazı erişim noktaları (örn. Windows mobil etkin noktası) grup anahtarını bir numarayla verip
+     * yayınları başka bir numarayla gönderiyor. Böyle bir çerçeve elimizdeki başka bir grup anahtarıyla
+     * çözülürse, anahtar o numaraya da kopyalanır ve buraya yazılır; çağıran donanıma da yükler.
+     */
+    @Volatile var remapped: Pair<Int, ByteArray>? = null
+
+    private fun dec(frame: ByteArray, key: ByteArray, hdr: Int): ByteArray? =
+        decrypt(frame, key) ?: if (frame.size >= hdr + 20) decrypt(frame.copyOf(frame.size - 4), key) else null  // FCS ekliyse
 
     /** Korumalı çerçeveyi uygun anahtarla çözmeyi dener; başarılıysa çözülmüş çerçeveyi döndürür. */
     fun tryDecrypt(frame: ByteArray): ByteArray? {
@@ -21,9 +31,17 @@ object Ccmp {
         if (frame.size < hdr + 8 + 8) return null
         val keyId = (frame[hdr + 3].toInt() ushr 6) and 3
         val multicast = (frame[4].toInt() and 1) != 0
-        val key = (if (multicast) gtk[keyId] else tk) ?: return null
-        return decrypt(frame, key)
-            ?: if (frame.size >= hdr + 20) decrypt(frame.copyOf(frame.size - 4), key) else null  // FCS ekliyse
+        if (!multicast) return tk?.let { dec(frame, it, hdr) }
+        gtk[keyId]?.let { k -> dec(frame, k, hdr)?.let { return it } }
+        for (i in gtk.indices) {
+            val k = gtk[i] ?: continue
+            if (i == keyId) continue
+            val out = dec(frame, k, hdr) ?: continue
+            gtk[keyId] = k
+            remapped = Pair(keyId, k)
+            return out
+        }
+        return null
     }
 
     fun headerLen(f: ByteArray): Int {
