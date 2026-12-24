@@ -96,6 +96,19 @@ object Net {
         val cs = checksum(p, 0, 20)
         p[10] = (cs ushr 8).toByte(); p[11] = cs.toByte()
         System.arraycopy(payload, 0, p, 20, payload.size)
+        // UDP sağlama toplamı: IPv4'te isteğe bağlı ama bazı sunucular (örn. Windows "mobil etkin nokta"
+        // DHCP'si) sağlama toplamı 0 olan paketleri yok sayabiliyor; o yüzden her zaman hesaplanır.
+        if (proto == 17 && payload.size >= 8 && payload[6].toInt() == 0 && payload[7].toInt() == 0) {
+            val ulen = payload.size.toLong()
+            var pseudo = 17L + ulen
+            for (i in 0 until 4 step 2) {
+                pseudo += ((src[i].toInt() and 0xff) shl 8) or (src[i + 1].toInt() and 0xff)
+                pseudo += ((dst[i].toInt() and 0xff) shl 8) or (dst[i + 1].toInt() and 0xff)
+            }
+            var cs = checksum(p, 20, payload.size, pseudo)
+            if (cs == 0) cs = 0xffff
+            p[26] = (cs ushr 8).toByte(); p[27] = cs.toByte()
+        }
         return p
     }
 

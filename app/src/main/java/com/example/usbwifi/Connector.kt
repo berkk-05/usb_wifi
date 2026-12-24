@@ -358,6 +358,7 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
     private class DhcpStats {
         var frames = 0; var unparsed = 0; var packets = 0; var dhcpOther = 0
         var notDecrypted = 0; var swDecrypted = 0; var cipherErr = 0; var htc = 0; var amsdu = 0
+        var arp = 0; var ipv4 = 0; var ipv6 = 0; var other = 0; var fromServer = 0; var txFail = 0
         var sample: String? = null
     }
     private var dhcpStats = DhcpStats()
@@ -377,6 +378,8 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
             "  DHCP details: ${s.frames} data frames, ${s.unparsed} unparsed, ${s.packets} packets, ${s.dhcpOther} other DHCP"))
         log(loc("  Şifresi çözülmemiş ${s.notDecrypted}, yazılımla çözülen ${s.swDecrypted}, şifre hatası ${s.cipherErr}, HT Control ${s.htc}, A-MSDU ${s.amsdu}",
             "  Not decrypted ${s.notDecrypted}, software-decrypted ${s.swDecrypted}, cipher errors ${s.cipherErr}, HT Control ${s.htc}, A-MSDU ${s.amsdu}"))
+        log(loc("  Paketler: ARP ${s.arp}, IPv4 ${s.ipv4}, IPv6 ${s.ipv6}, diğer ${s.other}, DHCP sunucusundan ${s.fromServer}, gönderilemeyen ${s.txFail}",
+            "  Packets: ARP ${s.arp}, IPv4 ${s.ipv4}, IPv6 ${s.ipv6}, other ${s.other}, from DHCP server ${s.fromServer}, send failures ${s.txFail}"))
         s.sample?.let { log(loc("  Örnek çerçeve: $it", "  Sample frame: $it")) }
     }
 
@@ -410,6 +413,16 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
                 }
                 for (pkt in pkts) {
                     dhcpStats.packets++
+                    when (pkt.ethertype) {
+                        Net.ETH_ARP -> dhcpStats.arp++
+                        Net.ETH_IPV4 -> {
+                            dhcpStats.ipv4++
+                            val pl = pkt.payload
+                            if (pl.size > 24 && pl[9].toInt() == 17 && (pl[20].toInt() and 0xff) == 0 && (pl[21].toInt() and 0xff) == 67) dhcpStats.fromServer++
+                        }
+                        0x86dd -> dhcpStats.ipv6++
+                        else -> dhcpStats.other++
+                    }
                     if (pkt.ethertype == Net.ETH_ARP && myIp != null && pkt.payload.size >= 28 &&
                         pkt.payload[7].toInt() == 1 && pkt.payload.copyOfRange(24, 28).contentEquals(myIp)) {
                         val reply = Net.arpReply(me, myIp, pkt.payload.copyOfRange(8, 14), pkt.payload.copyOfRange(14, 18))
@@ -427,8 +440,11 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
         val zero = ByteArray(4)
         val bcastIp = byteArrayOf(-1, -1, -1, -1)
         val xid = SecureRandom().nextInt()
-        fun send(da: ByteArray, ethertype: Int, payload: ByteArray) =
-            radio.transmit(Net.dataFrame(me, bssid, da, ethertype, payload, channel), true, 0, radio.apWcid)
+        fun send(da: ByteArray, ethertype: Int, payload: ByteArray) {
+            val ok = try { radio.transmit(Net.dataFrame(me, bssid, da, ethertype, payload, channel), true, 0, radio.apWcid) }
+                catch (e: Exception) { false }
+            if (!ok) dhcpStats.txFail++
+        }
 
         dhcpStats = DhcpStats()
         var offer: Net.DhcpInfo? = null
