@@ -328,6 +328,12 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
         radio.transmit(Wpa2.eapolDataFrame(me, bssid, m4, t.channel), ack = true, pid = 0)
         radio.installPairwiseKey(p.tk)
         gtk?.let { (id, g) -> radio.installGroupKey(id, g) }
+        // Donanım bir çerçeveyi çözemezse yazılımla çözebilmek için anahtarları sakla
+        Ccmp.reset()
+        Ccmp.tk = p.tk
+        gtk?.let { (id, g) -> Ccmp.gtk[id] = g }
+        log(if (gtk != null) loc("  Grup anahtarı yüklendi (no ${gtk!!.first})", "  Group key installed (index ${gtk!!.first})")
+            else loc("  Uyarı: grup anahtarı alınamadı", "  Warning: no group key received"))
         log(loc("  WPA2 el sıkışması tamam", "  WPA2 handshake complete"))
 
         // 3/4 tekrar gelirse 4/4'ü yeniden gönder; router atarsa hata
@@ -351,7 +357,7 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
     /** IP alınamazsa sorunun nerede olduğunu günlüğe yazmak için sayaçlar. */
     private class DhcpStats {
         var frames = 0; var unparsed = 0; var packets = 0; var dhcpOther = 0
-        var notDecrypted = 0; var cipherErr = 0; var htc = 0; var amsdu = 0
+        var notDecrypted = 0; var swDecrypted = 0; var cipherErr = 0; var htc = 0; var amsdu = 0
         var sample: String? = null
     }
     private var dhcpStats = DhcpStats()
@@ -360,8 +366,8 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
         val s = dhcpStats
         log(loc("  DHCP ayrıntı: ${s.frames} veri çerçevesi, ${s.unparsed} çözülemeyen, ${s.packets} paket, ${s.dhcpOther} başka DHCP",
             "  DHCP details: ${s.frames} data frames, ${s.unparsed} unparsed, ${s.packets} packets, ${s.dhcpOther} other DHCP"))
-        log(loc("  Şifresi çözülmemiş ${s.notDecrypted}, şifre hatası ${s.cipherErr}, HT Control ${s.htc}, A-MSDU ${s.amsdu}",
-            "  Not decrypted ${s.notDecrypted}, cipher errors ${s.cipherErr}, HT Control ${s.htc}, A-MSDU ${s.amsdu}"))
+        log(loc("  Şifresi çözülmemiş ${s.notDecrypted}, yazılımla çözülen ${s.swDecrypted}, şifre hatası ${s.cipherErr}, HT Control ${s.htc}, A-MSDU ${s.amsdu}",
+            "  Not decrypted ${s.notDecrypted}, software-decrypted ${s.swDecrypted}, cipher errors ${s.cipherErr}, HT Control ${s.htc}, A-MSDU ${s.amsdu}"))
         s.sample?.let { log(loc("  Örnek çerçeve: $it", "  Sample frame: $it")) }
     }
 
@@ -371,13 +377,16 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
         while (System.currentTimeMillis() < end) {
             if (isCancelled()) throw JoinException(JoinException.Kind.CANCELLED, loc("İptal edildi", "Cancelled"))
             for (f in radio.receive(30)) {
-                val d = f.data
+                var d = f.data
                 if (isDeauthFor(d, me, bssid)) throw JoinException(JoinException.Kind.REJECTED, loc("Router bağlantıyı kesti", "Router disconnected"))
                 if (d.size < 24 || Ieee80211.frameType(d) != 2) continue
                 dhcpStats.frames++
+                if ((d[1].toInt() and 0x40) != 0 && !f.decrypted) {
+                    val sw = Ccmp.tryDecrypt(d)
+                    if (sw != null) { d = sw; dhcpStats.swDecrypted++ } else dhcpStats.notDecrypted++
+                }
                 val fc1 = d[1].toInt() and 0xff
                 val qos = (Ieee80211.frameSubtype(d) and 0x8) != 0
-                if ((fc1 and 0x40) != 0 && !f.decrypted) dhcpStats.notDecrypted++
                 if (f.cipherError != 0) dhcpStats.cipherErr++
                 if (qos && (fc1 and 0x80) != 0) dhcpStats.htc++
                 if (qos && d.size > 24 && (d[24].toInt() and 0x80) != 0) dhcpStats.amsdu++

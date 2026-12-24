@@ -60,6 +60,8 @@ object WifiLink {
     @Volatile var txErrors = 0L
     @Volatile var reconnects = 0
     @Volatile var lastRssi = -128
+    /** Donanım yerine yazılımla şifresi çözülen çerçeve sayısı (teşhis için) */
+    @Volatile var swDecrypted = 0L
 
     private fun log(s: String) = WifiState.log(s)
 
@@ -278,10 +280,15 @@ object WifiLink {
             val waiting = reorder.any { it != null && it.count > 0 }
             val frames = try { s.radio.receive(if (waiting) 20 else 100) } catch (e: Exception) { emptyList() }
             for (f in frames) {
-                val d = f.data
+                var d = f.data
                 if (d.size < 24) continue
                 if (Ieee80211.frameType(d) == 0) { handleMgmt(s, f); if (!linkUp) return; continue }
                 if (Ieee80211.frameType(d) != 2) continue
+                // Donanımın çözemediği korumalı çerçeve (örn. grup anahtarıyla şifreli yayın): yazılımla çöz
+                if ((d[1].toInt() and 0x40) != 0 && !f.decrypted) {
+                    d = Ccmp.tryDecrypt(d) ?: continue
+                    swDecrypted++
+                }
                 rxRateDesc = when (f.phyMode) {
                     2, 3 -> "MCS${f.mcs}" + if (f.shortGi) " SGI" else ""
                     1 -> "OFDM"
@@ -377,6 +384,7 @@ object WifiLink {
         if (!k.verifyMic(s.ptk.kck)) { log(loc("⚠️ Grup anahtarı mesajının MIC'i hatalı", "⚠️ Bad MIC on group key message")); return }
         val kd = Wpa2.aesUnwrap(s.ptk.kek, k.keyData) ?: return
         val (id, gtk) = Wpa2.extractGtk(kd) ?: return
+        Ccmp.gtk[id] = gtk
         try { s.radio.installGroupKey(id, gtk) } catch (e: Exception) { log(loc("GTK yüklenemedi: ${e.message}", "Could not install GTK: ${e.message}")); return }
         val reply = Wpa2.buildKeyFrame(k.version, 0x0302, k.replayCounter, ByteArray(32), ByteArray(0), s.ptk.kck)
         s.radio.transmit(Wpa2.eapolDataFrame(s.me, s.bssid, reply, s.channel).also { it[1] = 0x41 },
