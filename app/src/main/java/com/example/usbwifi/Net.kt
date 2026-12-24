@@ -28,17 +28,43 @@ object Net {
     class EthPacket(val src: ByteArray, val dst: ByteArray, val ethertype: Int, val payload: ByteArray)
 
     /** FromDS veri çerçevesinden (şifresi çözülmüş) Ethernet benzeri paketi çıkarır. */
-    fun parseDataFrame(d: ByteArray): EthPacket? {
-        if (d.size < 24 + 8 || Ieee80211.frameType(d) != 2) return null
+    fun parseDataFrame(d: ByteArray): EthPacket? = parseDataFrames(d).firstOrNull()
+
+    /**
+     * FromDS veri çerçevesinden paketleri çıkarır. Bazı erişim noktaları (özellikle bilgisayarların
+     * "mobil etkin nokta"sı) 802.11n'de çerçeveye HT Control alanı ekler ya da birden fazla paketi
+     * tek çerçevede (A-MSDU) gönderir; ikisi de desteklenir.
+     */
+    fun parseDataFrames(d: ByteArray): List<EthPacket> {
+        if (d.size < 24 + 8 || Ieee80211.frameType(d) != 2) return emptyList()
         val fc1 = d[1].toInt() and 0xff
-        if ((fc1 and 0x03) != 0x02) return null                 // yalnızca FromDS
+        if ((fc1 and 0x03) != 0x02) return emptyList()           // yalnızca FromDS
         val subtype = Ieee80211.frameSubtype(d)
-        if ((subtype and 0x4) != 0) return null                  // null-data vb.
-        val hdr = if ((subtype and 0x8) != 0) 26 else 24
-        if (d.size < hdr + 8) return null
-        if ((d[hdr].toInt() and 0xff) != 0xaa || (d[hdr + 1].toInt() and 0xff) != 0xaa) return null
-        val type = ((d[hdr + 6].toInt() and 0xff) shl 8) or (d[hdr + 7].toInt() and 0xff)
-        return EthPacket(d.copyOfRange(16, 22), d.copyOfRange(4, 10), type, d.copyOfRange(hdr + 8, d.size))
+        if ((subtype and 0x4) != 0) return emptyList()            // null-data vb.
+        val qos = (subtype and 0x8) != 0
+        var hdr = if (qos) 26 else 24
+        if (qos && (fc1 and 0x80) != 0) hdr += 4                 // +HTC: 4 baytlık HT Control alanı
+        val amsdu = qos && (d[24].toInt() and 0x80) != 0          // QoS Control bit 7: A-MSDU
+        if (!amsdu) {
+            if (d.size < hdr + 8) return emptyList()
+            if ((d[hdr].toInt() and 0xff) != 0xaa || (d[hdr + 1].toInt() and 0xff) != 0xaa) return emptyList()
+            val type = ((d[hdr + 6].toInt() and 0xff) shl 8) or (d[hdr + 7].toInt() and 0xff)
+            return listOf(EthPacket(d.copyOfRange(16, 22), d.copyOfRange(4, 10), type, d.copyOfRange(hdr + 8, d.size)))
+        }
+        // A-MSDU alt çerçeveleri: DA(6) SA(6) uzunluk(2) + LLC/SNAP + veri, 4 bayta hizalı
+        val out = ArrayList<EthPacket>(2)
+        var p = hdr
+        while (p + 14 + 8 <= d.size) {
+            val len = ((d[p + 12].toInt() and 0xff) shl 8) or (d[p + 13].toInt() and 0xff)
+            val body = p + 14
+            if (len < 8 || body + len > d.size) break
+            if ((d[body].toInt() and 0xff) == 0xaa && (d[body + 1].toInt() and 0xff) == 0xaa) {
+                val type = ((d[body + 6].toInt() and 0xff) shl 8) or (d[body + 7].toInt() and 0xff)
+                out += EthPacket(d.copyOfRange(p + 6, p + 12), d.copyOfRange(p, p + 6), type, d.copyOfRange(body + 8, body + len))
+            }
+            p += (14 + len + 3) and 3.inv()
+        }
+        return out
     }
 
     // ---------------- IPv4 / UDP / ICMP ----------------

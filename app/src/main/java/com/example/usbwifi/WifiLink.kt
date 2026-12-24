@@ -346,14 +346,15 @@ object WifiLink {
     private fun deliverData(s: Session, d: ByteArray) {
         val eapol = Wpa2.extractEapol(d, s.me)
         if (eapol != null) { handleEapol(s, eapol); return }
-        val pkt = Net.parseDataFrame(d) ?: return
-        if (pkt.src.contentEquals(s.me)) return
-        when (pkt.ethertype) {
-            Net.ETH_ARP -> handleArp(s, pkt)
-            Net.ETH_IPV4 -> {
-                val out = tunOut ?: return
-                try { out.write(pkt.payload) } catch (_: Exception) { return }
-                rxPackets++; rxBytes += pkt.payload.size
+        for (pkt in Net.parseDataFrames(d)) {
+            if (pkt.src.contentEquals(s.me)) continue
+            when (pkt.ethertype) {
+                Net.ETH_ARP -> handleArp(s, pkt)
+                Net.ETH_IPV4 -> {
+                    val out = tunOut ?: return
+                    try { out.write(pkt.payload) } catch (_: Exception) { return }
+                    rxPackets++; rxBytes += pkt.payload.size
+                }
             }
         }
     }

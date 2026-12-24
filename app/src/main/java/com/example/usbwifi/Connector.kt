@@ -348,6 +348,16 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
 
     // ---------------- DHCP + ARP ----------------
 
+    /** IP alınamazsa sorunun nerede olduğunu günlüğe yazmak için sayaçlar. */
+    private class DhcpStats { var frames = 0; var unparsed = 0; var packets = 0; var dhcpOther = 0 }
+    private var dhcpStats = DhcpStats()
+
+    private fun logDhcpStats() {
+        val s = dhcpStats
+        log(loc("  DHCP ayrıntı: ${s.frames} veri çerçevesi, ${s.unparsed} çözülemeyen, ${s.packets} paket, ${s.dhcpOther} başka DHCP",
+            "  DHCP details: ${s.frames} data frames, ${s.unparsed} unparsed, ${s.packets} packets, ${s.dhcpOther} other DHCP"))
+    }
+
     private fun pump(radio: Rt3572, me: ByteArray, bssid: ByteArray, channel: Int, myIp: ByteArray?, ms: Int,
                      handler: (Net.EthPacket) -> Boolean): Boolean {
         val end = System.currentTimeMillis() + ms
@@ -357,13 +367,18 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
                 val d = f.data
                 if (isDeauthFor(d, me, bssid)) throw JoinException(JoinException.Kind.REJECTED, loc("Router bağlantıyı kesti", "Router disconnected"))
                 if (d.size < 24 || Ieee80211.frameType(d) != 2) continue
-                val pkt = Net.parseDataFrame(d) ?: continue
-                if (pkt.ethertype == Net.ETH_ARP && myIp != null && pkt.payload.size >= 28 &&
-                    pkt.payload[7].toInt() == 1 && pkt.payload.copyOfRange(24, 28).contentEquals(myIp)) {
-                    val reply = Net.arpReply(me, myIp, pkt.payload.copyOfRange(8, 14), pkt.payload.copyOfRange(14, 18))
-                    radio.transmit(Net.dataFrame(me, bssid, pkt.src, Net.ETH_ARP, reply, channel), true, 0, radio.apWcid)
+                dhcpStats.frames++
+                val pkts = Net.parseDataFrames(d)
+                if (pkts.isEmpty()) { dhcpStats.unparsed++; continue }
+                for (pkt in pkts) {
+                    dhcpStats.packets++
+                    if (pkt.ethertype == Net.ETH_ARP && myIp != null && pkt.payload.size >= 28 &&
+                        pkt.payload[7].toInt() == 1 && pkt.payload.copyOfRange(24, 28).contentEquals(myIp)) {
+                        val reply = Net.arpReply(me, myIp, pkt.payload.copyOfRange(8, 14), pkt.payload.copyOfRange(14, 18))
+                        radio.transmit(Net.dataFrame(me, bssid, pkt.src, Net.ETH_ARP, reply, channel), true, 0, radio.apWcid)
+                    }
+                    if (handler(pkt)) return true
                 }
-                if (handler(pkt)) return true
             }
         }
         return false
@@ -377,17 +392,28 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
         fun send(da: ByteArray, ethertype: Int, payload: ByteArray) =
             radio.transmit(Net.dataFrame(me, bssid, da, ethertype, payload, channel), true, 0, radio.apWcid)
 
+        dhcpStats = DhcpStats()
         var offer: Net.DhcpInfo? = null
-        for (attempt in 1..4) {
+        // Bilgisayarların mobil etkin noktası gibi bazı DHCP sunucuları yavaş cevap verir: bekleme süresi artarak uzar.
+        val waits = intArrayOf(1500, 2000, 2500, 3000, 4000, 4000)
+        for (attempt in 1..waits.size) {
             send(Ieee80211.BROADCAST, Net.ETH_IPV4,
                 Net.ipv4(zero, bcastIp, 17, Net.udp(68, 67, Net.dhcpPacket(me, xid, 1, attempt % 2 == 0))))
-            pump(radio, me, bssid, channel, null, 1500) { pkt ->
-                if (pkt.ethertype == Net.ETH_IPV4) Net.parseDhcpReply(pkt.payload, xid)?.takeIf { it.type == 2 }?.let { offer = it }
+            pump(radio, me, bssid, channel, null, waits[attempt - 1]) { pkt ->
+                if (pkt.ethertype == Net.ETH_IPV4) {
+                    val r = Net.parseDhcpReply(pkt.payload, xid)
+                    if (r?.type == 2) offer = r
+                    else if (r == null && pkt.payload.size > 28 && pkt.payload[9].toInt() == 17 &&
+                        (pkt.payload[22].toInt() and 0xff) == 0 && (pkt.payload[23].toInt() and 0xff) == 68) dhcpStats.dhcpOther++
+                }
                 offer != null
             }
             if (offer != null) break
         }
-        val o = offer ?: throw JoinException(JoinException.Kind.NO_IP, loc("IP adresi alınamadı", "Could not get an IP address"))
+        val o = offer ?: run {
+            logDhcpStats()
+            throw JoinException(JoinException.Kind.NO_IP, loc("IP adresi alınamadı", "Could not get an IP address"))
+        }
         var ack: Net.DhcpInfo? = null
         for (attempt in 1..3) {
             send(Ieee80211.BROADCAST, Net.ETH_IPV4,
@@ -399,7 +425,10 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
             }
             if (ack != null) break
         }
-        val a = ack ?: throw JoinException(JoinException.Kind.NO_IP, loc("IP adresi alınamadı", "Could not get an IP address"))
+        val a = ack ?: run {
+            logDhcpStats()
+            throw JoinException(JoinException.Kind.NO_IP, loc("IP adresi alınamadı", "Could not get an IP address"))
+        }
         if (a.type == 6) throw JoinException(JoinException.Kind.NO_IP, loc("DHCP sunucusu isteği reddetti", "DHCP server rejected the request"))
         val gw = a.router ?: throw JoinException(JoinException.Kind.NO_IP, loc("Ağ geçidi bilgisi yok", "No gateway information"))
         log(loc("  IP ${Net.ipToString(a.yiaddr)}, ağ geçidi ${Net.ipToString(gw)}", "  IP ${Net.ipToString(a.yiaddr)}, gateway ${Net.ipToString(gw)}"))
