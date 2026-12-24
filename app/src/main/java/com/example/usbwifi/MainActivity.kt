@@ -15,6 +15,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
+import android.text.method.HideReturnsTransformationMethod
+import android.text.method.PasswordTransformationMethod
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -405,8 +407,19 @@ class MainActivity : Activity() {
 
     private fun passwordField(hint: String) = EditText(this).apply {
         this.hint = hint
-        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        // setSingleLine, şifre gizlemeyi (transformationMethod) sıfırladığı için önce çağrılmalı;
+        // yoksa "Şifreyi göster" işaretli olmadığı hâlde şifre açık görünüyordu.
         setSingleLine(true)
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        transformationMethod = PasswordTransformationMethod.getInstance()
+    }
+
+    /** Şifreyi göster / gizle: klavye türü hep "şifre" kalır, sadece görünüm değişir. */
+    private fun setPasswordVisible(pass: EditText, visible: Boolean) {
+        val sel = pass.selectionEnd
+        pass.transformationMethod =
+            if (visible) HideReturnsTransformationMethod.getInstance() else PasswordTransformationMethod.getInstance()
+        pass.setSelection(if (sel >= 0) sel else pass.text.length)
     }
 
     private fun showPassword(n: ScanResult) {
@@ -417,11 +430,7 @@ class MainActivity : Activity() {
         val pass = passwordField("Şifre")
         box.addView(pass)
         val show = CheckBox(this).apply { text = "Şifreyi göster" }
-        show.setOnCheckedChangeListener { _, on ->
-            pass.inputType = InputType.TYPE_CLASS_TEXT or
-                if (on) InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD else InputType.TYPE_TEXT_VARIATION_PASSWORD
-            pass.setSelection(pass.text.length)
-        }
+        show.setOnCheckedChangeListener { _, on -> setPasswordVisible(pass, on) }
         box.addView(show)
         val auto = CheckBox(this).apply { text = "Otomatik yeniden bağlan"; isChecked = true }
         box.addView(auto)
@@ -466,11 +475,7 @@ class MainActivity : Activity() {
         val pass = passwordField(if (old != null) "Kayıtlı şifre için boş bırak" else "Şifre")
         box.addView(pass)
         val show = CheckBox(this).apply { text = "Şifreyi göster" }
-        show.setOnCheckedChangeListener { _, on ->
-            pass.inputType = InputType.TYPE_CLASS_TEXT or
-                if (on) InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD else InputType.TYPE_TEXT_VARIATION_PASSWORD
-            pass.setSelection(pass.text.length)
-        }
+        show.setOnCheckedChangeListener { _, on -> setPasswordVisible(pass, on) }
         box.addView(show)
         box.addView(label("Anonim kimlik (isteğe bağlı)"))
         val anon = EditText(this).apply {
