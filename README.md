@@ -15,7 +15,7 @@ An Android app that connects the phone to the internet through a USB Wi-Fi adapt
 ### Features
 
 - Userspace driver ported from the Linux `rt2800usb` driver
-- WPA2-Personal and WPA2-Enterprise (PEAP-MSCHAPv2)
+- WPA2-Personal, WPA2-Enterprise (PEAP-MSCHAPv2) and open networks
 - DHCP, with internet passed to the phone through a VPN
 - Auto-connect to saved networks
 - English and Turkish interface (follows the phone language, can be changed in the app)
@@ -48,7 +48,6 @@ Enterprise networks ask for a username and password; the server certificate is p
 
 ### Limitations
 
-- Open (passwordless) networks are not supported yet.
 - 5 GHz is experimental.
 
 ### License
@@ -66,7 +65,7 @@ Root gerektirmeden, USB Wi-Fi adaptörüyle Android telefonu internete bağlayan
 ### Özellikler
 
 - Linux `rt2800usb` sürücüsünden uyarlanmış kullanıcı alanı sürücüsü
-- WPA2-Kişisel ve WPA2-Kurumsal (PEAP-MSCHAPv2)
+- WPA2-Kişisel, WPA2-Kurumsal (PEAP-MSCHAPv2) ve şifresiz ağlar
 - DHCP ve VPN üzerinden telefona internet aktarımı
 - Kayıtlı ağlara otomatik bağlanma
 - Türkçe ve İngilizce arayüz (telefonun diline göre, uygulamadan değiştirilebilir)
@@ -99,7 +98,6 @@ Kurumsal ağlarda kullanıcı adı ve şifre istenir; sunucu sertifikası ilk ba
 
 ### Sınırlamalar
 
-- Şifresiz ağlar henüz desteklenmiyor.
 - 5 GHz deneysel.
 
 ### Lisans
