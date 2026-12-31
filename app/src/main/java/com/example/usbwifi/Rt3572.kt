@@ -1173,6 +1173,12 @@ class Rt3572(
         hw.multiWrite(MAC_IVEIV_TABLE_BASE + idx * 8, iveiv, 0, 8)
     }
 
+    /** Önceki ağdan kalan grup anahtarlarını siler (açık ağa geçerken). */
+    fun clearGroupKeys() {
+        wr(SHARED_KEY_MODE_BASE, 0)
+        for (i in 0 until 4) wr(MAC_WCID_ATTRIBUTE_BASE + i * 4, 0)
+    }
+
     /** rt2800_config_pairwise_key: TK'yı router'ın WCID'sine yükler. */
     fun installPairwiseKey(tk: ByteArray) {
         val entry = ByteArray(32)

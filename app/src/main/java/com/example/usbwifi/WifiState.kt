@@ -26,8 +26,10 @@ class ScanResult(val bssidStr: String) {
         privacy -> "WEP"
         else -> loc("Açık", "Open")
     }
-    /** WPA2-Kişisel (PSK) ve WPA2-Kurumsal (PEAP-MSCHAPv2) desteklenir. */
-    val supported get() = rsn != null
+    /** Şifresiz (açık) ağ */
+    val isOpen get() = !secured
+    /** WPA2-Kişisel (PSK), WPA2-Kurumsal (PEAP-MSCHAPv2) ve açık ağlar desteklenir. */
+    val supported get() = rsn != null || isOpen
 }
 
 /** Servis ile ekran arasında paylaşılan durum. */
@@ -78,7 +80,8 @@ object WifiState {
         val now = System.currentTimeMillis()
         return scan.values.filter { it.ssid.isNotEmpty() && now - it.lastSeen < maxAgeMs }
             .groupBy { it.ssid }
-            .map { (_, v) -> v.maxByOrNull { it.rssi }!! }
+            // Aynı adla hem şifreli hem açık ağ varsa şifreli olan gösterilir (açık olan taklit olabilir)
+            .map { (_, v) -> (v.filter { it.secured }.ifEmpty { v }).maxByOrNull { it.rssi }!! }
             .sortedByDescending { it.rssi }
     }
 }

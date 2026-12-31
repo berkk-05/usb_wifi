@@ -116,6 +116,7 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
         // RSSI: yeni değerle yumuşat
         r.rssi = if (System.currentTimeMillis() - r.lastSeen > 30_000 || r.rssi == -128) rssi else (r.rssi * 2 + rssi) / 3
         if (rsn != null) r.rsn = rsn
+        else if ((cap and 0x0010) == 0) r.rsn = null      // ağın şifresi kaldırılmış
         r.wpa = wpa
         r.privacy = (cap and 0x0010) != 0
         if (htCap != null) r.htCap = htCap
@@ -140,7 +141,8 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
 
     // ---------------- Bağlanma ----------------
 
-    class JoinResult(val ptk: Wpa2.Ptk, val ht: Boolean, val sgi: Boolean, val streams: Int,
+    /** ptk == null: şifresiz (açık) ağ */
+    class JoinResult(val ptk: Wpa2.Ptk?, val ht: Boolean, val sgi: Boolean, val streams: Int,
                      val eapCertPin: String? = null)
     class DhcpResult(val ip: ByteArray, val mask: ByteArray, val gateway: ByteArray,
                      val gatewayMac: ByteArray, val dns: List<ByteArray>)
@@ -220,18 +222,33 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
 
     private fun peapStarted(p: PeapClient) = p.serverCertSha256 != null
 
+    /** Şu an kurulan bağlantı şifresiz mi (veri çerçeveleri korumasız gönderilir). */
+    private var openLink = false
+
+    private fun sendData(radio: Rt3572, bssid: ByteArray, da: ByteArray, ethertype: Int, payload: ByteArray, channel: Int): Boolean =
+        radio.transmit(Net.dataFrame(radio.mac, bssid, da, ethertype, payload, channel, protected = !openLink),
+            true, 0, if (openLink) -1 else radio.apWcid)
+
     /** Authentication + association + (kurumsalda 802.1X) + WPA2 4'lü el sıkışma + anahtarları donanıma yükleme. */
     fun join(radio: Rt3572, t: ScanResult, pmkIn: ByteArray, eap: EapCredentials? = null): JoinResult {
         val me = radio.mac
         val bssid = t.bssid
-        val rsn = t.rsn ?: throw JoinException(JoinException.Kind.REJECTED, loc("Desteklenmeyen güvenlik", "Unsupported security"))
+        val rsn = t.rsn
+        if (rsn == null && t.secured) throw JoinException(JoinException.Kind.REJECTED, loc("Desteklenmeyen güvenlik", "Unsupported security"))
+        // Şifreli kaydedilmiş ağ şimdi açık görünüyorsa bağlanma: aynı adlı taklit ağ olabilir
+        if (rsn == null && (pmkIn.isNotEmpty() || eap != null))
+            throw JoinException(JoinException.Kind.REJECTED, loc("Ağ artık şifresiz (taklit ağ olabilir)", "Network is now open (could be a fake)"))
+        if (rsn != null && pmkIn.isEmpty() && eap == null)
+            throw JoinException(JoinException.Kind.WRONG_PASSWORD, loc("Ağ artık şifre istiyor", "Network now requires a password"))
+        openLink = rsn == null
         if (t.isEnterprise && eap == null) throw JoinException(JoinException.Kind.WRONG_PASSWORD, loc("Kurumsal ağ: kullanıcı adı gerekli", "Enterprise network: username required"))
-        if (rsn.size >= 2) {   // yönetim çerçevesi koruması zorunluysa (MFP) bağlanamayız
+        if (rsn != null && rsn.size >= 2) {   // yönetim çerçevesi koruması zorunluysa (MFP) bağlanamayız
             val caps = rsn.copyOfRange(rsn.size - 2, rsn.size)
             if (Ieee80211.akmSuites(rsn).isNotEmpty() && (caps[0].toInt() and 0x40) != 0)
                 log(loc("  Uyarı: router yönetim çerçevesi koruması (802.11w) istiyor olabilir", "  Warning: router may require management frame protection (802.11w)"))
         }
-        log(loc("— Bağlanılıyor: \"${t.ssid}\" kanal ${t.channel} (${Ieee80211.describeRsn(rsn)}) —", "— Connecting: \"${t.ssid}\" channel ${t.channel} (${Ieee80211.describeRsn(rsn)}) —"))
+        val sec = rsn?.let { Ieee80211.describeRsn(it) } ?: loc("şifresiz", "open")
+        log(loc("— Bağlanılıyor: \"${t.ssid}\" kanal ${t.channel} (${sec}) —", "— Connecting: \"${t.ssid}\" channel ${t.channel} (${sec}) —"))
         radio.setChannel(t.channel)
         radio.receive(5)
 
@@ -266,6 +283,13 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
             (if (htOn) loc("802.11n, $streams akış${if (sgi) ", SGI" else ""}", "802.11n, $streams stream(s)${if (sgi) ", SGI" else ""}") else "802.11g") + ")")
         radio.setBssid(bssid)
         radio.addStation(bssid, radio.apWcid)
+
+        // Açık ağ: el sıkışma ve anahtar yok, ilişkilendirme yeterli
+        if (rsn == null) {
+            Ccmp.reset()
+            radio.clearGroupKeys()
+            return JoinResult(null, htOn, sgi, streams)
+        }
 
         // 2b) Kurumsal ağ: önce 802.1X ile PMK elde edilir
         var pmk = pmkIn
@@ -426,7 +450,7 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
                     if (pkt.ethertype == Net.ETH_ARP && myIp != null && pkt.payload.size >= 28 &&
                         pkt.payload[7].toInt() == 1 && pkt.payload.copyOfRange(24, 28).contentEquals(myIp)) {
                         val reply = Net.arpReply(me, myIp, pkt.payload.copyOfRange(8, 14), pkt.payload.copyOfRange(14, 18))
-                        radio.transmit(Net.dataFrame(me, bssid, pkt.src, Net.ETH_ARP, reply, channel), true, 0, radio.apWcid)
+                        sendData(radio, bssid, pkt.src, Net.ETH_ARP, reply, channel)
                     }
                     if (handler(pkt)) return true
                 }
@@ -441,8 +465,7 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
         val me = radio.mac
         var mac: ByteArray? = null
         for (attempt in 1..tries) {
-            radio.transmit(Net.dataFrame(me, bssid, Ieee80211.BROADCAST, Net.ETH_ARP, Net.arpRequest(me, senderIp, target), channel),
-                true, 0, radio.apWcid)
+            sendData(radio, bssid, Ieee80211.BROADCAST, Net.ETH_ARP, Net.arpRequest(me, senderIp, target), channel)
             pump(radio, me, bssid, channel, null, waitMs) { pkt ->
                 if (pkt.ethertype == Net.ETH_ARP && pkt.payload.size >= 28 && pkt.payload[7].toInt() == 2 &&
                     pkt.payload.copyOfRange(14, 18).contentEquals(target)) mac = pkt.payload.copyOfRange(8, 14)
@@ -475,7 +498,7 @@ class Connector(private val ctx: Context, private val isCancelled: () -> Boolean
         val bcastIp = byteArrayOf(-1, -1, -1, -1)
         val xid = SecureRandom().nextInt()
         fun send(da: ByteArray, ethertype: Int, payload: ByteArray) {
-            val ok = try { radio.transmit(Net.dataFrame(me, bssid, da, ethertype, payload, channel), true, 0, radio.apWcid) }
+            val ok = try { sendData(radio, bssid, da, ethertype, payload, channel) }
                 catch (e: Exception) { false }
             if (!ok) dhcpStats.txFail++
         }

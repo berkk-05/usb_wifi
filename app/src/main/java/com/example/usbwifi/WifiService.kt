@@ -315,6 +315,17 @@ class WifiService : VpnService() {
         }
     }
 
+    /** Şifresiz (açık) ağa bağlan. */
+    fun connectOpen(r: ScanResult, autoReconnect: Boolean = false) {
+        opGen++
+        val gen = opGen
+        ctl.post {
+            if (gen != opGen) return@post
+            userDisconnected = null
+            doConnect(r, ByteArray(0), isNew = true, autoReconnect = autoReconnect, gen = gen)
+        }
+    }
+
     /** Kurumsal (WPA2-Enterprise, PEAP-MSCHAPv2) ağa bağlan. */
     fun connectEnterprise(r: ScanResult, cred: EapCredentials, autoReconnect: Boolean = true, resetPin: Boolean = false) {
         opGen++
@@ -342,7 +353,7 @@ class WifiService : VpnService() {
             WifiState.scanning = true; WifiState.changed()
             connector.scan(a.radio, Connector.CHANNELS_24 + Connector.CHANNELS_5, 80, listOf(ssid))
             WifiState.scanning = false
-            val r = WifiState.scan.values.filter { it.ssid == ssid }.maxByOrNull { it.rssi }
+            val r = WifiState.scan.values.filter { it.ssid == ssid && !it.isOpen }.maxByOrNull { it.rssi }
             if (r == null) {
                 WifiState.errors[ssid] = loc("Ağ bulunamadı", "No networks found")
                 set(Status.IDLE, null)
@@ -578,7 +589,7 @@ class WifiService : VpnService() {
         if (saved.isEmpty()) return
         val now = System.currentTimeMillis()
         val best = WifiState.scan.values
-            .filter { r -> r.supported && now - r.lastSeen < 60_000 && saved.any { it.ssid == r.ssid } && r.rssi > -88 }
+            .filter { r -> now - r.lastSeen < 60_000 && saved.any { it.matches(r) } && r.rssi > -88 }
             .maxByOrNull { it.rssi + if (it.is5GHz) 8 else 0 }   // benzer güçte 5 GHz'i tercih et
             ?: return
         val n = saved.first { it.ssid == best.ssid }
@@ -755,7 +766,7 @@ class WifiService : VpnService() {
                 // Kanal değişmiş olabilir: kısa tarama yapıp hedefi güncelle
                 try {
                     connector.scan(a.radio, Connector.CHANNELS_24 + Connector.CHANNELS_5, 70)
-                    WifiState.scan.values.filter { it.ssid == t.ssid && it.supported }.maxByOrNull { it.rssi }
+                    WifiState.scan.values.filter { it.ssid == t.ssid && it.supported && it.isOpen == (pmk.isEmpty() && targetEap == null) }.maxByOrNull { it.rssi }
                         ?.let { target = it }
                 } catch (_: Exception) {}
                 ctl.postDelayed({ if (WifiState.status == Status.RECONNECTING && adapter != null) reconnect() }, 2000)

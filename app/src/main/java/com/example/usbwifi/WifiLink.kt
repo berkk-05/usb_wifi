@@ -19,7 +19,8 @@ object WifiLink {
         val radio: Rt3572,
         val me: ByteArray,
         val bssid: ByteArray,
-        val ptk: Wpa2.Ptk,
+        /** null: şifresiz (açık) ağ */
+        val ptk: Wpa2.Ptk?,
         val ssid: String,
         val channel: Int,
         val ip: ByteArray,
@@ -31,6 +32,7 @@ object WifiLink {
         val sgi: Boolean = false,
         val streams: Int = 1
     ) {
+        val open get() = ptk == null
         fun prefixLength(): Int = mask.fold(0) { acc, b -> acc + Integer.bitCount(b.toInt() and 0xff) }
     }
 
@@ -227,12 +229,14 @@ object WifiLink {
     // ---------------- Gönderme: tun → Wi-Fi ----------------
 
     private fun sendEth(s: Session, da: ByteArray, ethertype: Int, payload: ByteArray): Boolean {
-        val frame = Net.dataFrame(s.me, s.bssid, da, ethertype, payload, s.channel, qos = s.ht)
+        val frame = Net.dataFrame(s.me, s.bssid, da, ethertype, payload, s.channel,
+            protected = !s.open, qos = s.ht)
+        val wcid = if (s.open) -1 else s.radio.apWcid
         val ok = if (s.ht) {
-            s.radio.transmit(frame, ack = true, pid = 0, encryptWcid = s.radio.apWcid,
+            s.radio.transmit(frame, ack = true, pid = 0, encryptWcid = wcid,
                 htMcs = ladder[rateIdx].let { if (s.radio.lowPower && it > 7) it - 8 else it }, shortGi = s.sgi)
         } else {
-            s.radio.transmit(frame, ack = true, pid = 0, encryptWcid = s.radio.apWcid, fastRate = true)
+            s.radio.transmit(frame, ack = true, pid = 0, encryptWcid = wcid, fastRate = true)
         }
         lastTx = System.currentTimeMillis()
         if (ok) consecutiveTxErrors = 0 else { txErrors++; consecutiveTxErrors++ }
@@ -385,14 +389,15 @@ object WifiLink {
 
     /** Grup anahtarı el sıkışması (router periyodik olarak GTK yeniler). */
     private fun handleEapol(s: Session, eapol: ByteArray) {
+        val ptk = s.ptk ?: return
         val k = Wpa2.KeyFrame.parse(eapol) ?: return
         if (k.isPairwise || !k.hasAck || !k.hasMic) return
-        if (!k.verifyMic(s.ptk.kck)) { log(loc("⚠️ Grup anahtarı mesajının MIC'i hatalı", "⚠️ Bad MIC on group key message")); return }
-        val kd = Wpa2.aesUnwrap(s.ptk.kek, k.keyData) ?: return
+        if (!k.verifyMic(ptk.kck)) { log(loc("⚠️ Grup anahtarı mesajının MIC'i hatalı", "⚠️ Bad MIC on group key message")); return }
+        val kd = Wpa2.aesUnwrap(ptk.kek, k.keyData) ?: return
         val (id, gtk) = Wpa2.extractGtk(kd) ?: return
         Ccmp.gtk[id] = gtk
         try { s.radio.installGroupKey(id, gtk) } catch (e: Exception) { log(loc("GTK yüklenemedi: ${e.message}", "Could not install GTK: ${e.message}")); return }
-        val reply = Wpa2.buildKeyFrame(k.version, 0x0302, k.replayCounter, ByteArray(32), ByteArray(0), s.ptk.kck)
+        val reply = Wpa2.buildKeyFrame(k.version, 0x0302, k.replayCounter, ByteArray(32), ByteArray(0), ptk.kck)
         s.radio.transmit(Wpa2.eapolDataFrame(s.me, s.bssid, reply, s.channel).also { it[1] = 0x41 },
             ack = true, pid = 0, encryptWcid = s.radio.apWcid)
         log(loc("🔑 Grup anahtarı yenilendi (id=$id)", "🔑 Group key renewed (id=$id)"))

@@ -263,7 +263,7 @@ class MainActivity : Activity() {
                 else -> loc("Yeniden bağlanıyor…", "Reconnecting…")
             }
             val gear = textButton("⚙") { showDetails(cur!!) }.apply { textSize = 22f; setTextColor(SUB) }
-            c.addView(row(wifiIcon(rssi, true, ACCENT), cur!!, sub, ACCENT, titleBold = true, right = gear,
+            c.addView(row(wifiIcon(rssi, sess?.open != true, ACCENT), cur!!, sub, ACCENT, titleBold = true, right = gear,
                 onClick = { showDetails(cur) }))
             if (st == Status.CONNECTED && sess != null) {
                 c.addView(TextView(this).apply {
@@ -271,6 +271,11 @@ class MainActivity : Activity() {
                         if (sess.ht) "Wi-Fi 4 (802.11n)" else "802.11g")
                     textSize = 12f; setTextColor(SUB); setPadding(dp(70), 0, dp(20), dp(10))
                 })
+                if (sess.open) {
+                    c.addView(divider())
+                    c.addView(row(null, loc("Giriş sayfasını aç", "Open sign-in page"),
+                        loc("Kafe, otel gibi ağlarda internet için gerekebilir", "May be needed for internet in cafes, hotels etc."), onClick = { openSignInPage() }))
+                }
             }
             content.addCard(c)
         }
@@ -364,16 +369,27 @@ class MainActivity : Activity() {
     private fun onNetworkTap(n: ScanResult) {
         if (!n.supported) {
             AlertDialog.Builder(this).setTitle(n.ssid)
-                .setMessage(if (n.secured) loc("Bu ağın güvenlik türü (${n.security}) henüz desteklenmiyor. WPA2-Kişisel ve WPA2-Kurumsal (PEAP) ağlar desteklenir.", "This network's security type (${n.security}) is not supported yet. WPA2-Personal and WPA2-Enterprise (PEAP) networks are supported.")
-                    else loc("Açık (şifresiz) ağlar henüz desteklenmiyor.", "Open (passwordless) networks are not supported yet."))
+                .setMessage(loc("Bu ağın güvenlik türü (${n.security}) henüz desteklenmiyor. Açık, WPA2-Kişisel ve WPA2-Kurumsal (PEAP) ağlar desteklenir.", "This network's security type (${n.security}) is not supported yet. Open, WPA2-Personal and WPA2-Enterprise (PEAP) networks are supported."))
                 .setPositiveButton(loc("Tamam", "OK"), null).show()
             return
         }
         val sv = NetworkStore.get(this, n.ssid)
+        if (n.isOpen) {
+            when {
+                sv == null -> showOpen(n)
+                sv.open -> service?.connect(n, null)
+                else -> AlertDialog.Builder(this).setTitle(n.ssid)       // şifreli kayıtlı, şimdi açık
+                    .setMessage(loc("Bu ağı şifreli olarak kaydetmiştin ama şu an şifresiz görünüyor. Aynı adla açılmış sahte bir ağ olabilir, o yüzden bağlanılmadı.\n\nŞifreyi sen kaldırdıysan ağı unutup tekrar bağlan.",
+                        "You saved this network with a password, but it is open now. It could be a fake network with the same name, so the app did not connect.\n\nIf you removed the password yourself, forget the network and connect again."))
+                    .setPositiveButton(loc("Tamam", "OK"), null)
+                    .setNegativeButton(loc("Ağı unut", "Forget network")) { _, _ -> confirmForget(n.ssid) }.show()
+            }
+            return
+        }
         val err = WifiState.errors[n.ssid]
         val authErr = err == loc("Kimlik doğrulama sorunu", "Authentication problem") || err == loc("Kullanıcı adı veya şifre yanlış", "Wrong username or password") ||
             (err?.contains(loc("sertifika", "certificate"), ignoreCase = true) == true)
-        if (sv != null && !sv.authFailed && !authErr && (!n.isEnterprise || sv.eap != null)) {
+        if (sv != null && !sv.open && !sv.authFailed && !authErr && (!n.isEnterprise || sv.eap != null)) {
             service?.connect(n, null)
         } else if (n.isEnterprise) {
             showEnterprise(n)
@@ -385,18 +401,15 @@ class MainActivity : Activity() {
     private fun onNetworkLong(n: ScanResult) {
         val sv = NetworkStore.get(this, n.ssid) ?: return
         val htNames = arrayOf(loc("genel ayar", "global setting"), loc("açık", "on"), loc("kapalı", "off"))
-        val items = arrayOf<CharSequence>(loc("Bağlan", "Connect"), loc("Şifreyi değiştir", "Change password"),
-            if (sv.autoConnect) loc("Otomatik yeniden bağlanmayı kapat", "Turn off auto-reconnect") else loc("Otomatik yeniden bağlanmayı aç", "Turn on auto-reconnect"),
-            "802.11n: ${htNames[sv.htMode.coerceIn(0, 2)]}", loc("Ağı unut", "Forget network"))
-        AlertDialog.Builder(this).setTitle(n.ssid).setItems(items) { _, which ->
-            when (which) {
-                0 -> service?.connect(n, null)
-                1 -> if (n.isEnterprise) showEnterprise(n) else showPassword(n)
-                2 -> service?.setAutoReconnect(n.ssid, !sv.autoConnect)
-                3 -> showHtMode(n.ssid, sv.htMode)
-                4 -> confirmForget(n.ssid)
-            }
-        }.show()
+        val items = ArrayList<Pair<String, () -> Unit>>()
+        items += loc("Bağlan", "Connect") to { onNetworkTap(n) }
+        if (!n.isOpen) items += loc("Şifreyi değiştir", "Change password") to { if (n.isEnterprise) showEnterprise(n) else showPassword(n) }
+        items += (if (sv.autoConnect) loc("Otomatik yeniden bağlanmayı kapat", "Turn off auto-reconnect") else loc("Otomatik yeniden bağlanmayı aç", "Turn on auto-reconnect")) to
+            { service?.setAutoReconnect(n.ssid, !sv.autoConnect); Unit }
+        items += "802.11n: ${htNames[sv.htMode.coerceIn(0, 2)]}" to { showHtMode(n.ssid, sv.htMode) }
+        items += loc("Ağı unut", "Forget network") to { confirmForget(n.ssid) }
+        AlertDialog.Builder(this).setTitle(n.ssid)
+            .setItems(items.map { it.first as CharSequence }.toTypedArray()) { _, which -> items[which].second() }.show()
     }
 
     /** Bu ağ için 802.11n: bazı modemlerde 11n yavaş, bazılarında hızlı; ağ başına seçilir. */
@@ -444,6 +457,33 @@ class MainActivity : Activity() {
         pass.transformationMethod =
             if (visible) HideReturnsTransformationMethod.getInstance() else PasswordTransformationMethod.getInstance()
         pass.setSelection(if (sel >= 0) sel else pass.text.length)
+    }
+
+    /** Şifresiz ağ: uyarı göster, otomatik bağlanma varsayılan olarak kapalı. */
+    private fun showOpen(n: ScanResult) {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(8), dp(24), 0) }
+        box.addView(TextView(this).apply {
+            text = loc("Bu ağ şifresiz. HTTPS kullanmayan trafiğini yakındaki herkes görebilir.\n\nKafe, otel gibi yerlerde bağlandıktan sonra \"Giriş sayfasını aç\"a dokunman gerekebilir.",
+                "This network has no password. Anyone nearby can see your traffic that isn't using HTTPS.\n\nIn cafes or hotels you may need to tap \"Open sign-in page\" after connecting.")
+            textSize = 14f; setTextColor(TEXT)
+        })
+        val auto = CheckBox(this).apply { text = loc("Otomatik yeniden bağlan (önerilmez)", "Reconnect automatically (not recommended)"); isChecked = false }
+        box.addView(auto)
+        AlertDialog.Builder(this).setTitle(n.ssid).setView(box)
+            .setPositiveButton(loc("Bağlan", "Connect")) { _, _ ->
+                WifiState.errors.remove(n.ssid)
+                service?.connectOpen(n, auto.isChecked)
+            }
+            .setNegativeButton(loc("İptal", "Cancel"), null)
+            .show()
+    }
+
+    /** Kafe/otel giriş sayfası: HTTPS olmayan bir adres açılır ki ağ kendi sayfasına yönlendirebilsin. */
+    private fun openSignInPage() {
+        try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("http://neverssl.com/"))) }
+        catch (_: Exception) {
+            AlertDialog.Builder(this).setMessage(loc("Tarayıcı bulunamadı", "No browser found")).setPositiveButton(loc("Tamam", "OK"), null).show()
+        }
     }
 
     private fun showPassword(n: ScanResult) {
@@ -603,7 +643,7 @@ class MainActivity : Activity() {
             item(loc("Bağlantı hızı", "Link speed"), loc("Gönderim ${WifiLink.txRateDesc()} · alım ${WifiLink.rxRateDesc}", "Transmit ${WifiLink.txRateDesc()} · receive ${WifiLink.rxRateDesc}"))
             item(loc("Wi-Fi standardı", "Wi-Fi standard"), if (s.ht) "Wi-Fi 4 (802.11n${if (s.streams >= 2) ", 2x2" else ""})" else "802.11g")
             item(loc("Frekans", "Frequency"), (if (s.channel > 14) "5 GHz" else "2.4 GHz") + loc(" · kanal ${s.channel}", " · channel ${s.channel}"))
-            item(loc("Güvenlik", "Security"), r?.security ?: loc("WPA2-Kişisel", "WPA2-Personal"))
+            item(loc("Güvenlik", "Security"), if (s.open) loc("Açık (şifresiz)", "Open (no password)") else r?.security ?: loc("WPA2-Kişisel", "WPA2-Personal"))
             item(loc("IP adresi", "IP address"), Net.ipToString(s.ip) + "/" + s.prefixLength())
             item(loc("Ağ geçidi", "Gateway"), Net.ipToString(s.gateway))
             item("DNS", s.dns.joinToString { Net.ipToString(it) }.ifEmpty { Net.ipToString(s.gateway) })

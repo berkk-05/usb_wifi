@@ -29,7 +29,13 @@ class SavedNetwork(
     var eap: EapCredentials? = null,
     /** 802.11n bu ağ için: 0 = genel ayar, 1 = açık, 2 = kapalı */
     var htMode: Int = 0
-)
+) {
+    /** Şifresiz ağ: ne anahtar ne kimlik bilgisi var */
+    val open get() = pmk.isEmpty() && eap == null
+
+    /** Görülen ağ bu kayda uyuyor mu? Şifreli kayıt aynı adlı açık ağa asla uymaz (taklit ağa karşı). */
+    fun matches(r: ScanResult) = r.ssid == ssid && r.supported && r.isOpen == open
+}
 
 object NetworkStore {
     private const val FILE = "usbwifi"

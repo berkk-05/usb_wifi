@@ -58,7 +58,7 @@ object Ieee80211 {
                      ht: Boolean = false, wmm: Boolean = false): ByteArray {
         val h = mgmtHeader(0, bssid, sa, bssid)
         setDuration(h, channel)
-        var cap = 0x0001 or 0x0010                      // ESS + Privacy
+        var cap = 0x0001 or (if (apRsn != null) 0x0010 else 0)   // ESS (+ Privacy: şifreli ağ)
         if (channel <= 14) cap = cap or 0x0020 or 0x0400 // kısa preamble + kısa slot
         var body = byteArrayOf(cap.toByte(), (cap ushr 8).toByte(), 10, 0)  // listen interval = 10
         body += ie(0, ssid.toByteArray(Charsets.UTF_8))
